@@ -3,8 +3,8 @@
 // There is ONE eligibility system: checkCommerceEligibility / checkProfileEligibility in
 // eligibility.ts — the same rules the order API and create_product_order() enforce. This file only
 // gathers the inputs (platform settings need the service-role client) and adds cheap pre-checks so the
-// vast majority of product pages never pay for the settings read: music profiles, items with their own
-// link, and items with no explicit purchase CTA can never resolve to product checkout.
+// vast majority of product pages never pay for the settings read: items with their own link and items with
+// no explicit purchase CTA can never resolve to product checkout.
 // Server only.
 
 import { CTA_PRESETS, getRecommendedCta, isCtaPresetId, type CtaPresetId } from "@/lib/cta";
@@ -39,6 +39,13 @@ export function toProductRow(p: any): ProductRow {
   };
 }
 
+// The product row the rules see. For a Music & Entertainment artist the product type is included too, because a digital product is not sold through an artist's Shop
+// (songs and releases are sold only through the Music Store; see checkCommerceEligibility). Every other category's row is exactly what it was.
+function ruleProductRow(profile: any, product: any): ProductRow {
+  const row = toProductRow(product);
+  return isMusicProfile(toProfileRow(profile)) ? { ...row, product_type: product.product_type ?? null } : row;
+}
+
 /** Does this product's CTA (explicit preset/label, else the category default) mean "purchase"? */
 function isExplicitPurchaseCta(product: any, category: string | null): boolean {
   const explicit = !!(product.cta_preset || (typeof product.cta_label === "string" && product.cta_label.trim()));
@@ -56,11 +63,10 @@ const getSettings: SettingsLoader = () => createSupabaseStore(createAdminClient(
  */
 export async function computeCheckoutAvailability(profile: any, product: any, load: SettingsLoader = getSettings): Promise<boolean> {
   try {
-    if (isMusicProfile(toProfileRow(profile))) return false; // music keeps its own flow
     if (product.landing_url) return false; // the item's own link always wins
     if (!isExplicitPurchaseCta(product, profile.category ?? null)) return false;
     const settings = await load();
-    return checkCommerceEligibility({ settings, profile: toProfileRow(profile), product: toProductRow(product), quantity: 1 }) === null;
+    return checkCommerceEligibility({ settings, profile: toProfileRow(profile), product: ruleProductRow(profile, product), quantity: 1 }) === null;
   } catch {
     return false;
   }
@@ -69,7 +75,6 @@ export async function computeCheckoutAvailability(profile: any, product: any, lo
 /** Profile-level capability for the dashboard editor (product rules are applied per row in the browser). */
 export async function computeProfileCheckoutAvailability(profile: any, load: SettingsLoader = getSettings): Promise<boolean> {
   try {
-    if (isMusicProfile(toProfileRow(profile))) return false;
     const settings = await load();
     return checkProfileEligibility({ settings, profile: toProfileRow(profile) }) === null;
   } catch {
@@ -81,7 +86,7 @@ export async function computeProfileCheckoutAvailability(profile: any, load: Set
 export async function getCheckoutBlock(profile: any, product: any, quantity = 1, load: SettingsLoader = getSettings): Promise<CheckoutErrorCode | null> {
   try {
     const settings = await load();
-    return checkCommerceEligibility({ settings, profile: toProfileRow(profile), product: toProductRow(product), quantity });
+    return checkCommerceEligibility({ settings, profile: toProfileRow(profile), product: ruleProductRow(profile, product), quantity });
   } catch {
     return "commerce_disabled";
   }

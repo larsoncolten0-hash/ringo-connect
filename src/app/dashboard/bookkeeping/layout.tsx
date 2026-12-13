@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import MusicRevenueNoticeGate from "@/components/shop/MusicRevenueNoticeGate";
 import { resolveToolkitLock } from "@/lib/toolkitLock";
 import ToolkitLocked from "@/components/subscription/ToolkitLocked";
 import { requireReportsOwner, reportsAvailable } from "@/lib/reports/access";
@@ -17,5 +18,5 @@ export default async function BookkeepingLayout({ children }: { children: React.
   if (lock.unavailable) return <div className="max-w-5xl"><ToolkitLocked tool="bookkeeping" unavailable={lock.unavailable} /></div>;
   const owner = await requireReportsOwner();
   if (!(await reportsAvailable(owner as any))) redirect("/dashboard");
-  return <div className="max-w-5xl">{children}</div>;
+  return <div className="max-w-5xl"><MusicRevenueNoticeGate />{children}</div>;
 }

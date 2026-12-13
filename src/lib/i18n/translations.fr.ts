@@ -2032,6 +2032,31 @@ export const fr: Translations = {
     },
     // Section Boutique du vendeur (/dashboard/shop, Incrément 5A) : commandes produits, détail d'une
     // commande, traitement et gains. Tout le texte lu par le vendeur est ici, dans les deux langues.
+    artistShop: {
+      settingsTitle: "Votre boutique",
+      nameLabel: "Nom de la boutique",
+      nameHint: (fallback: string) => `Affiché sur la page de votre boutique et dans votre menu. Laissez vide pour utiliser « ${fallback} ».`,
+      namePlaceholder: "Merch",
+      save: "Enregistrer le nom",
+      saving: "Enregistrement…",
+      saved: "Enregistré",
+      errTooLong: (max: number) => `Limitez le nom à ${max} caractères.`,
+      errInvalid: "Ce nom ne peut pas être utilisé. Retirez les caractères spéciaux.",
+      errGeneric: "Impossible d'enregistrer le nom. Réessayez.",
+      errUnavailable: "Les noms de boutique ne sont pas encore disponibles. Réessayez plus tard.",
+      linkLabel: "Le lien de votre boutique",
+      copy: "Copier le lien",
+      copied: "Lien copié",
+      share: "Partager",
+      viewShop: "Voir la boutique",
+      songsNote: "Les titres et sorties se vendent depuis votre Music Store. Cette boutique est pour vos produits dérivés.",
+      menuMerchLink: (name: string) => `Visiter : ${name}`,
+    },
+    musicRevenueNotice: {
+      title: "Les revenus des titres et des billets sont suivis séparément",
+      body: "Ces outils comptent les produits de votre boutique, les ventes manuelles et les factures. Les revenus des titres, des sorties et des billets restent dans les ventes Musique et ne sont pas inclus dans ces totaux.",
+      link: "Ouvrir les ventes Musique",
+    },
     shopOrders: {
       downloadReceiptPdf: "Télécharger le reçu en PDF",
       receiptPdfFailed: "Impossible de préparer le PDF du reçu. Réessayez.",

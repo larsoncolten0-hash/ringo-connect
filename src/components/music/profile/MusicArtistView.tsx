@@ -16,6 +16,7 @@ import PublicLanguageSelector from "@/components/PublicLanguageSelector";
 import FanRecognitionHeader from "@/components/FanRecognitionHeader";
 import ConnectButton from "@/components/connect/ConnectButton";
 import ConnectionPath from "@/components/profile/ConnectionPath";
+import { displayShopName } from "@/lib/shopName";
 import AddToHomeScreen from "@/components/AddToHomeScreen";
 import PoweredByRingo from "@/components/PoweredByRingo";
 import { DISPLAY, MICRO, MP } from "./musicTheme";
@@ -100,7 +101,7 @@ export default function MusicArtistView({
   const hasMerch = data.products.length > 0;
   const hasTickets = events.length > 0;
   const musicHref = `${storeHref}/music`;
-  const merchHref = `${storeHref}/merch`;
+  const merchHref = `/${username}/shop`; // the artist's independent Shop (merchandise); songs and releases stay in the Music Store
   const ticketsHref = `${storeHref}/tickets`;
   const hasStore = hasMusic;
 
@@ -153,7 +154,7 @@ export default function MusicArtistView({
     ),
     releases.length > 0 && <ReleasesRail key="releases" releases={releases} username={username} currency={currency} trackCounts={trackCounts} storeHref={musicHref} />,
     events.length > 0 && <TicketStubs key="events" events={events.slice(0, EVENTS_ON_PROFILE)} username={username} currency={currency} whatsappNumber={whatsappNumber} moreHref={ticketsHref} totalCount={events.length} />,
-    data.products.length > 0 && <MerchGrid key="merch" products={data.products.slice(0, MERCH_ON_PROFILE)} username={username} currency={currency} storeHref={merchHref} totalCount={data.products.length} logClick={logClick} />,
+    data.products.length > 0 && <MerchGrid key="merch" products={data.products.slice(0, MERCH_ON_PROFILE)} username={username} currency={currency} storeHref={merchHref} totalCount={data.products.length} logClick={logClick} heading={displayShopName(profile, "") || undefined} />,
     data.links.length > 0 && <LinkRows key="links" links={data.links} name={name} logClick={logClick} />,
     data.supportEnabled && <GiftCard key="gift" name={name} username={username} message={profile.support_message} />,
     showAbout && <AboutBlock key="about" name={name} avatar={profile.avatar_url} longBio={profile.about_long_bio} facts={facts} />,

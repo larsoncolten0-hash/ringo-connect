@@ -28,7 +28,7 @@ const eng = (over) => cta.resolveProductCta({ category: "restaurant_food", isMus
 check("external → the item's own link, opens outside Ringo", JSON.stringify(routes.customerActionRoute("external", ctx)) === JSON.stringify({ href: "https://shop.example/x", external: true }));
 check("external_link (resolver name) → same", routes.customerActionRoute("external_link", ctx)?.href === "https://shop.example/x");
 check("external without a link → no route", routes.customerActionRoute("external", { ...ctx, landingUrl: null }) === null && routes.customerActionRoute("external", { ...ctx, landingUrl: "" }) === null);
-check("music_storefront → existing storefront handoff", JSON.stringify(routes.customerActionRoute("music_storefront", ctx)) === JSON.stringify({ href: "/m/chez-ali?add=merch:p-1", external: false }));
+check("music_storefront → the artist Shop's product checkout (merchandise is sold through the Shop, never the song cart)", JSON.stringify(routes.customerActionRoute("music_storefront", ctx)) === JSON.stringify({ href: "/chez-ali/item/p-1/checkout", external: false }));
 check("booking_page → existing booking form", JSON.stringify(routes.customerActionRoute("booking_page", ctx)) === JSON.stringify({ href: "/chez-ali/book", external: false }));
 check("restaurant_order_page → existing restaurant order page (page, not a product)", JSON.stringify(routes.customerActionRoute("restaurant_order_page", ctx)) === JSON.stringify({ href: "/r/chez-ali", external: false }));
 check("product_checkout → the generic product checkout page (a Ringo page)", JSON.stringify(routes.customerActionRoute("product_checkout", ctx)) === JSON.stringify({ href: "/chez-ali/item/p-1/checkout", external: false }));

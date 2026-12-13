@@ -107,10 +107,11 @@ export const CATEGORY_PROFILES: Record<CategoryId, CategoryToolkitProfile> = {
     notBuilt: ["ingredient or recipe stock", "restaurant bookkeeping from orders"],
   },
   music_entertainment: {
-    id: "music_entertainment", toolkit: false, inventory: false, clientTerm: "fan",
+    id: "music_entertainment", toolkit: true, inventory: true, clientTerm: "fan",
     notes: [
-      "Music commerce is the source of truth for song, release, merch, support and ticket purchases: use get_my_music_sales (UTC days). Ticket sales are also a narrower lens in get_my_event_sales: never add the two together.",
-      "The Business Toolkit is not offered for music pages yet: its totals would leave out music sales.",
+      "Music commerce is the source of truth for song, release, support and ticket purchases: use get_my_music_sales (UTC days). Ticket sales are also a narrower lens in get_my_event_sales: never add the two together.",
+      "The artist's Shop (merchandise) is a Shop like any other: its orders paid through Ringo checkout are counted by the Business Toolkit automatically (never record them as manual sales), and stock tracking applies to its products.",
+      "Toolkit totals do NOT include song, release or ticket revenue: that stays in the Music systems. Never add Music sales to Toolkit totals or present the Toolkit as the artist's whole revenue.",
     ],
     notBuilt: ["royalty accounting", "payout accounting beyond the existing earnings views"],
   },

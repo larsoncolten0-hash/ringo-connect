@@ -1,4 +1,5 @@
 import DocumentsTabs from "@/components/documents/DocumentsTabs";
+import MusicRevenueNoticeGate from "@/components/shop/MusicRevenueNoticeGate";
 import { resolveToolkitLock } from "@/lib/toolkitLock";
 import ToolkitLocked from "@/components/subscription/ToolkitLocked";
 import { requireDocumentsOwner } from "@/lib/documents/access";
@@ -20,6 +21,7 @@ export default async function DocumentsLayout({ children }: { children: React.Re
   const debtors = await receivablesAvailable(owner as any);
   return (
     <div className="max-w-5xl">
+      <MusicRevenueNoticeGate />
       <DocumentsTabs debtors={debtors} />
       <div className="mt-5">{children}</div>
     </div>

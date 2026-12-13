@@ -407,7 +407,7 @@ function fulfilStore(w, viewer, profileId) { return createFulfillStore(w.client(
   check("nav: hidden while platform commerce is OFF and the profile has no orders", (await visible({ profile: shop })) === false);
   check("nav: shown when platform commerce is ON", (await visible({ profile: shop, settings: { commerce_enabled: true } })) === true);
   check("nav: still shown when commerce is OFF but historical orders exist", (await visible({ profile: shop, orders: 3 })) === true);
-  check("nav: never shown for a music profile (even with commerce on)", (await visible({ profile: music, settings: { commerce_enabled: true }, orders: 5 })) === false);
+  check("nav: shown for a music artist (their Shop sells merchandise) once commerce is on, like any other category", (await visible({ profile: music, settings: { commerce_enabled: true }, orders: 0 })) === true);
   check("nav: no profile → hidden", (await visible({ profile: null })) === false);
   check("nav: a database failure hides the entry instead of breaking the dashboard", (await visible({ profile: shop, boom: true })) === false);
   const go = async (o) => { set(o); try { const r = await A.requireShopProfile(); return { ok: true, r }; } catch (e) { return { ok: false, to: e.redirectTo || e.message }; } };
@@ -416,7 +416,7 @@ function fulfilStore(w, viewer, profileId) { return createFulfillStore(w.client(
   r = await go({ user: { id: USER_A }, profile: null });
   check("guard: signed in but no profile → login with profile_missing", !r.ok && /profile_missing/.test(r.to));
   r = await go({ user: { id: USER_A }, profile: music, settings: { commerce_enabled: true } });
-  check("guard: a music profile is sent back to the dashboard", !r.ok && r.to === "/dashboard");
+  check("guard: a music artist with commerce on may open their Shop section", r.ok === true);
   r = await go({ user: { id: USER_A }, profile: shop });
   check("guard: commerce off and no orders → back to the dashboard (the section does not exist yet)", !r.ok && r.to === "/dashboard");
   r = await go({ user: { id: USER_A }, profile: shop, settings: { commerce_enabled: true } });

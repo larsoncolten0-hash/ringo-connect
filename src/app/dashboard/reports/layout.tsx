@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { resolveToolkitLock } from "@/lib/toolkitLock";
 import ToolkitLocked from "@/components/subscription/ToolkitLocked";
 import ReportsTabs from "@/components/reports/ReportsTabs";
+import MusicRevenueNoticeGate from "@/components/shop/MusicRevenueNoticeGate";
 import { requireReportsOwner, reportsAvailable } from "@/lib/reports/access";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +20,7 @@ export default async function ReportsLayout({ children }: { children: React.Reac
   if (!(await reportsAvailable(owner as any))) redirect("/dashboard");
   return (
     <div className="max-w-5xl">
+      <MusicRevenueNoticeGate />
       <ReportsTabs />
       <div className="mt-5">{children}</div>
     </div>

@@ -35,6 +35,8 @@ type ShopProfile = {
   cover_image_url: string | null;
   about_location: string | null;
   category: string | null;
+  /** The artist's own shop name (Music & Entertainment only); null for every other category, which keeps its category label. */
+  shop_name?: string | null;
   currency: string | null;
   bookings_enabled: boolean;
   restaurant_ordering: boolean;
@@ -47,7 +49,7 @@ export default function ShopDestination({ profile, products }: { profile: ShopPr
   const { t, locale } = useLanguage();
   const name = profile.name || profile.username;
   const currency = profile.currency || "USD";
-  const label = getCategory(profile.category)?.defaults.catalogLabel?.[locale] || t.profilePage.catalogHeading;
+  const label = profile.shop_name || getCategory(profile.category)?.defaults.catalogLabel?.[locale] || t.profilePage.catalogHeading;
   const [kind, setKind] = useState<"all" | "physical" | "digital">("all");
   const [shown, setShown] = useState(PAGE);
 

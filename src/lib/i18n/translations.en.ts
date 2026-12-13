@@ -2040,6 +2040,31 @@ export const en = {
     },
     // Seller Shop section (/dashboard/shop, Increment 5A): product orders, order detail, fulfillment and
     // earnings. Every string a seller reads there lives here, in both languages.
+    artistShop: {
+      settingsTitle: "Your shop",
+      nameLabel: "Shop name",
+      nameHint: (fallback: string) => `Shown on your shop page and in your menu. Leave it blank to use "${fallback}".`,
+      namePlaceholder: "Merch",
+      save: "Save name",
+      saving: "Saving…",
+      saved: "Saved",
+      errTooLong: (max: number) => `Keep the name to ${max} characters or fewer.`,
+      errInvalid: "That name can't be used. Remove any special characters.",
+      errGeneric: "Could not save the name. Try again.",
+      errUnavailable: "Shop names aren't available yet. Try again later.",
+      linkLabel: "Your shop link",
+      copy: "Copy link",
+      copied: "Link copied",
+      share: "Share",
+      viewShop: "View shop",
+      songsNote: "Songs and releases are sold from your Music Store. This shop is for your merchandise.",
+      menuMerchLink: (name: string) => `Visit the ${name}`,
+    },
+    musicRevenueNotice: {
+      title: "Song and ticket revenue is tracked separately",
+      body: "These tools count your shop merchandise, manual sales and invoices. Revenue from songs, releases and tickets stays under Music sales and is not included in these totals.",
+      link: "Open Music sales",
+    },
     shopOrders: {
       downloadReceiptPdf: "Download receipt PDF",
       receiptPdfFailed: "Could not prepare the receipt PDF. Try again.",

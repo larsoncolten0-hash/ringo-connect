@@ -53,8 +53,8 @@ export default async function ProductCheckoutRoute({
   const found = await getItem(params.username, params.id);
   if (!found) return notFound();
   const { profile, product } = found;
-  // Music & Entertainment keeps its own storefront checkout; this lane never serves it.
-  if (profileHasCategory(profile, "music_entertainment")) return notFound();
+  // Music & Entertainment artists sell merchandise through this same checkout (songs and releases use the Music Store, never this lane).
+  const isMusic = profileHasCategory(profile, "music_entertainment");
 
   // Returning to an order (refresh, or a receipt link) must still work even if checkout has since
   // been switched off, so the block only applies to starting a NEW checkout.
@@ -69,8 +69,9 @@ export default async function ProductCheckoutRoute({
   // Digital Products V1: Ringo Protection is Normal Payment only — never offered for a digital
   // product, regardless of the platform-wide setting. See checkProtectionEligibility for the
   // matching server-side backstop (defense in depth, same posture as the Music refusal there).
+  // Never offered to a Music & Entertainment artist's merchandise, whatever the platform setting is (checkProtectionEligibility refuses it server-side too).
   const protectionAvailable =
-    block === null && protectionSettings.protectionEnabled && protectionSettings.protectionFeeRate !== null && product.product_type !== "digital";
+    block === null && protectionSettings.protectionEnabled && protectionSettings.protectionFeeRate !== null && !isMusic && product.product_type !== "digital";
 
   // A signed-in Ringo customer's own details, to prefill their own form. Guests are unaffected.
   const session = await getCustomerFromCookie();

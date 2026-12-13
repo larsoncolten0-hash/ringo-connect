@@ -15,6 +15,7 @@ import PublicLanguageSelector from "@/components/PublicLanguageSelector";
 import PoweredByRingo from "@/components/PoweredByRingo";
 import OptImg from "@/components/ui/OptImg";
 import MusicSongCheckout from "./MusicSongCheckout";
+import { displayShopName } from "@/lib/shopName";
 import { MAX_QUANTITY } from "@/lib/productCheckout/constants";
 
 type ItemType = "song" | "release" | "merch" | "ticket" | "support";
@@ -136,8 +137,9 @@ export default function MusicStorePage({ profile }: { profile: any }) {
       const r = releases.find((x) => x.id === id);
       if (r && r.price) line = { itemType: "release", id: r.id, name: r.title, price: Number(r.price), quantity: 1, coverUrl: r.cover_image_url };
     } else if (itemType === "merch") {
+      // An old "?add=merch:<id>" link (shared before merchandise moved to the Shop) lands on that product in the Shop instead of filling this cart.
       const p = merch.find((x) => x.id === id);
-      if (p && p.inventory_count !== 0) line = { itemType: "merch", id: p.id, name: p.name, price: Number(p.price) || 0, quantity: 1, coverUrl: p.image_url };
+      if (p) window.location.replace(`/${profile.username}/item/${p.id}`);
     } else if (itemType === "ticket") {
       const e = tickets.find((x) => x.id === id);
       if (e && ticketTypeId) {
@@ -484,7 +486,7 @@ export default function MusicStorePage({ profile }: { profile: any }) {
 
           {merch.length > 0 && (
             <div id="merch" className="flex flex-col gap-3 scroll-mt-6">
-              <p className="text-base font-bold">{t.music.storeMerchHeading}</p>
+              <Link href={`/${profile.username}/shop`} className="text-base font-bold">{displayShopName(profile, t.music.storeMerchHeading)}</Link>
               <div className="grid grid-cols-2 gap-3">
                 {merch.map((p) => {
                   const soldOut = p.inventory_count === 0;
@@ -505,14 +507,20 @@ export default function MusicStorePage({ profile }: { profile: any }) {
                         <p className="text-xs font-bold mt-0.5" style={{ color: accent }} suppressHydrationWarning>
                           {formatPrice(p.price, currency, locale)}
                         </p>
-                        <button
-                          disabled={soldOut}
-                          onClick={() => addToCart({ itemType: "merch", id: p.id, name: p.name, price: Number(p.price) || 0, quantity: 1, coverUrl: p.image_url })}
-                          className="w-full mt-2 text-xs font-semibold py-1.5 rounded-full text-white disabled:opacity-50"
-                          style={{ backgroundColor: accent }}
-                        >
-                          {soldOut ? t.music.soldOut : t.music.shopMerch}
-                        </button>
+                        {/* Merchandise is sold through the artist's Shop (the Shop checkout), not this cart: songs, releases and tickets stay here. */}
+                        {soldOut ? (
+                          <span className="block w-full mt-2 text-xs font-semibold py-1.5 rounded-full text-white text-center opacity-50" style={{ backgroundColor: accent }}>
+                            {t.music.soldOut}
+                          </span>
+                        ) : (
+                          <Link
+                            href={`/${profile.username}/item/${p.id}`}
+                            className="block w-full mt-2 text-xs font-semibold py-1.5 rounded-full text-white text-center"
+                            style={{ backgroundColor: accent }}
+                          >
+                            {t.music.shopMerch}
+                          </Link>
+                        )}
                       </div>
                     </div>
                   );

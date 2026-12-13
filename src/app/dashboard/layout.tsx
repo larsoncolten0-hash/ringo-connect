@@ -6,6 +6,7 @@ import { getBrandingSettings } from "@/lib/branding";
 import { listUserOrganizations, pickActiveOrganization } from "@/lib/team/access";
 import { ASSOCIATION_PUBLIC } from "@/lib/association/publicVisibility";
 import { getAssociationNavAccess } from "@/lib/association/access";
+import { displayShopName } from "@/lib/shopName";
 import { shopIsVisibleFor } from "@/lib/shopAuth";
 import { documentsNavVisible } from "@/lib/documents/access";
 import { inventoryNavVisible } from "@/lib/inventory/access";
@@ -235,6 +236,7 @@ export default async function DashboardLayout({
       isMusic={profileHasCategory(profile, "music_entertainment")}
       hasTicketing={profileHasTicketing(profile)}
       hasShop={hasShop}
+      shopName={profileHasCategory(profile, "music_entertainment") ? displayShopName(profile) : undefined}
       hasDocuments={hasDocuments}
       hasInventory={hasInventory}
       hasReports={hasReports}

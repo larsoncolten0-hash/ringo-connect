@@ -180,7 +180,7 @@ await test("locked tools: Free in an entitled category is locked (upgrade); a pa
   assert.equal(lockMod.decideToolkitLock({ ...owner("business_ecommerce"), planEnabled: null }).locked, false, "an unreadable plan is never shown as locked");
 });
 await test("locked tools: restaurant, music, events and Other see the tools as 'not available for your business type', never as an upgrade", () => {
-  const kinds = { restaurant_food: "restaurant", music_entertainment: "music", events_experiences: "events", other: "other" };
+  const kinds = { restaurant_food: "restaurant", events_experiences: "events", other: "other" }; // music_entertainment now has the tools for its artist shop (2027-01-19 music shop)
   for (const [category, kind] of Object.entries(kinds)) {
     for (const planEnabled of [false, true, null]) {
       const r = lockMod.decideToolkitLock({ ...owner(category), planEnabled });

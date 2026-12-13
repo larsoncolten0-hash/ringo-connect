@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import MusicRevenueNoticeGate from "@/components/shop/MusicRevenueNoticeGate";
 import { resolveToolkitLock } from "@/lib/toolkitLock";
 import ToolkitLocked from "@/components/subscription/ToolkitLocked";
 import { requireSalesOwner, saleRecordInstalled } from "@/lib/sales/access";
@@ -16,5 +17,5 @@ export default async function SalesLayout({ children }: { children: React.ReactN
   if (lock.unavailable) return <div className="max-w-5xl"><ToolkitLocked tool="sales" unavailable={lock.unavailable} /></div>;
   const owner = await requireSalesOwner();
   if (!(await saleRecordInstalled((owner as any).admin))) redirect("/dashboard");
-  return <div className="max-w-3xl">{children}</div>;
+  return <div className="max-w-3xl"><MusicRevenueNoticeGate />{children}</div>;
 }

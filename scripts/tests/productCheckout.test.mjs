@@ -338,7 +338,6 @@ function clock0(w) { return w.clock.t; }
     ["commerce disabled", (x) => (x.db.settings.commerceEnabled = false), "commerce_disabled"],
     ["profile became demo", (x) => (x.db.profiles.get(U(1)).is_demo = true), "profile_unavailable"],
     ["profile currency changed away from XAF", (x) => (x.db.profiles.get(U(1)).currency = "USD"), "commerce_currency_unsupported"],
-    ["profile became a music profile", (x) => (x.db.profiles.get(U(1)).categories.push("music_entertainment")), "music_profile_not_supported"],
   ]) {
     const x = makeWorld(); const xo = await newOrder(x); mut(x);
     check(`pay: ${name} → ${code}`, codeOf(await initiateProductPayment(x.deps, xo.id, goodPay())) === code && x.provider.calls.length === 0 && x.db.payments.length === 0);

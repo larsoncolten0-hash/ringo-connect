@@ -395,7 +395,7 @@ export function MerchGrid({ products, username, currency, storeHref, totalCount,
   const { t, locale } = useLanguage();
   return (
     <section aria-labelledby="mp-merch" className="flex flex-col gap-4 px-5">
-      <SectionHead id="mp-merch" eyebrow={t.musicProfile.merchEyebrow} title={heading || t.musicProfile.merchHeading} href={storeHref && totalCount > products.length ? storeHref : undefined} linkLabel={totalCount > products.length ? t.musicProfile.shopAll : undefined} />
+      <SectionHead id="mp-merch" eyebrow={t.musicProfile.merchEyebrow} title={heading || t.musicProfile.merchHeading} href={storeHref || undefined} linkLabel={storeHref ? t.musicProfile.shopAll : undefined} />
       <ul className="grid grid-cols-2 gap-3">
         {products.map((p) => {
           const img = productImages(p)[0];

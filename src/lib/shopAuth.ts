@@ -1,6 +1,5 @@
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
-import { profileHasCategory } from "@/lib/categories";
 
 // Access rules for /dashboard/shop/* (Increment 5A) - mirrors requireMusicProfile: OWNER ONLY. It
 // resolves the signed-in person's OWN profile and nothing else (no organization/staff switching; the
@@ -8,10 +7,10 @@ import { profileHasCategory } from "@/lib/categories";
 // the real boundary is row level security on the four commerce tables plus the profile_id filter every
 // query applies.
 
-/** Is the Shop section worth showing? A non-music profile, and either the platform switch is on or the
+/** Is the Shop section worth showing? Any profile (Music & Entertainment artists run a Shop for their merchandise too), and either the platform switch is on or the
  *  profile already has orders (so history stays reachable if commerce is switched off later). */
 export async function shopIsVisibleFor(supabase: any, profile: { id: string; category?: string | null; categories?: string[] | null } | null): Promise<boolean> {
-  if (!profile || profileHasCategory(profile as any, "music_entertainment")) return false;
+  if (!profile) return false;
   try {
     const { data: settings } = await createAdminClient().from("platform_settings").select("commerce_enabled").limit(1).maybeSingle();
     if ((settings as any)?.commerce_enabled === true) return true;

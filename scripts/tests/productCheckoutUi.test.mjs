@@ -119,7 +119,6 @@ const strip = (s) => s.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")
     ["non-XAF profile", profile({ currency: "USD" }), product(), settings()],
     ["demo profile", profile({ is_demo: true }), product(), settings()],
     ["unpublished profile", profile({ published: false }), product(), settings()],
-    ["music profile", profile({ category: "music_entertainment", categories: ["music_entertainment"] }), product(), settings()],
     ["unavailable product", profile(), product({ available: false }), settings()],
     ["zero price", profile(), product({ price: 0 }), settings()],
     ["sold out", profile(), product({ inventory_count: 0 }), settings()],
@@ -129,12 +128,13 @@ const strip = (s) => s.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")
     ["product from another profile", profile(), product({ profile_id: U(2) }), settings()],
   ];
   for (const [name, p, pr, load] of no) check(`availability: ${name} → false`, (await A.computeCheckoutAvailability(p, pr, load)) === false);
+  check("availability: a music artist's merchandise qualifies for the Shop checkout like any other category", (await A.computeCheckoutAvailability(profile({ category: "music_entertainment", categories: ["music_entertainment"] }), product(), settings())) === true);
+  check("availability: a digital product on a music profile does NOT (songs are sold only through the Music Store)", (await A.getCheckoutBlock(profile({ category: "music_entertainment", categories: ["music_entertainment"] }), product({ product_type: "digital", digital_file_path: "x/y.pdf" }), 1, settings())) === "product_unavailable");
   check("availability: settings unreadable → false (the safe answer)", (await A.computeCheckoutAvailability(profile(), product(), async () => { throw new Error("db down"); })) === false);
   let reads = 0;
   const counting = async () => { reads++; return { commerceEnabled: true, commissionRate: 0.05, fapshiEnabled: true }; };
   await A.computeCheckoutAvailability(profile(), product({ cta_preset: null }), counting);
   await A.computeCheckoutAvailability(profile(), product({ landing_url: "https://x" }), counting);
-  await A.computeCheckoutAvailability(profile({ category: "music_entertainment", categories: [] }), product(), counting);
   check("availability: no settings read for pages that can never use checkout (no extra public queries)", reads === 0, String(reads));
   check("availability: custom-label-only purchase CTA on an e-commerce profile qualifies", (await A.computeCheckoutAvailability(profile(), product({ cta_preset: null, cta_label: "Get it" }), settings())) === true);
   check("availability: profile-level flag (editor)", (await A.computeProfileCheckoutAvailability(profile(), settings())) === true && (await A.computeProfileCheckoutAvailability(profile({ currency: "EUR" }), settings())) === false && (await A.computeProfileCheckoutAvailability(profile(), settings({ commerceEnabled: false }))) === false);
@@ -475,7 +475,7 @@ const fill = (c, over = {}) => c.edit({ name: "Amina Bello", phone: "+237 677 12
   check("security: eligibility is decided on the server (checkout page and item page)", /getCheckoutBlock\(/.test(page) && /computeCheckoutAvailability\(/.test(item) && !/checkCommerceEligibility|commerceEnabled/.test(pdv));
   check("security: the item page passes only the server-computed boolean", /checkoutAvailable=\{checkoutAvailable\}/.test(item));
   check("security: the checkout page is dynamic and non-indexed", /export const dynamic = "force-dynamic"/.test(read("src/app/[username]/item/[id]/checkout/page.tsx")) && /index: false/.test(read("src/app/[username]/item/[id]/checkout/page.tsx")));
-  check("security: music profiles never reach this checkout page", /profileHasCategory\(profile, "music_entertainment"\)\) return notFound\(\)/.test(page));
+  check("security: a Music & Entertainment artist reaches this checkout for merchandise, but Ringo Protection is never offered to them", /const isMusic = profileHasCategory\(profile, "music_entertainment"\)/.test(page) && /protectionFeeRate !== null && !isMusic/.test(page) && !/music_entertainment"\)\) return notFound/.test(page));
   check("security: only whitelisted product/seller fields are passed to the client component", !/\.\.\.profile|\.\.\.product|profile=\{profile\}|product=\{product\}/.test(page));
   check("security: a returning customer can still open their receipt when checkout is off", /unavailableCode=\{orderId \? null : block\}/.test(page));
   check("security: the customer's own session prefill only (no other customer data)", /getCustomerFromCookie\(\)/.test(page) && /session\.customer\.(name|phone|email)/.test(page) && !/session\.customer\.id/.test(page));

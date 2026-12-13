@@ -79,6 +79,7 @@ export default function DashboardShell({
   isMusic = false,
   hasTicketing = false,
   hasShop = false,
+  shopName,
   hasDocuments = false,
   hasInventory = false,
   hasReports = false,
@@ -147,6 +148,8 @@ export default function DashboardShell({
   // Seller Shop (/dashboard/shop: product orders, fulfillment, earnings). Computed in dashboard/layout.tsx:
   // a non-music profile, with platform commerce on or existing orders. Owner only (hidden for staff).
   hasShop?: boolean;
+  // An artist's own name for their Shop (Music & Entertainment), shown in the menu instead of "Shop".
+  shopName?: string;
   // Business Toolkit invoices (/dashboard/documents). Computed in dashboard/layout.tsx: the owner's own profile is entitled (category,
   // plan flag, not a demo) and the Phase 2 tables exist. Owner only (hidden for staff). UX only: the pages and /api/documents/* enforce access.
   hasDocuments?: boolean;
@@ -314,7 +317,7 @@ export default function DashboardShell({
       : []),
     // Its own section, not nested inside Music's editor — Events &
     // Experiences profiles get this without needing Music's other tools.
-    ...(hasShop && !organization?.isStaff ? [{ href: "/dashboard/shop", label: t.nav.shop, icon: ShoppingBag, core: false }] : []),
+    ...(hasShop && !organization?.isStaff ? [{ href: "/dashboard/shop", label: shopName || t.nav.shop, icon: ShoppingBag, core: false }] : []),
     // Business Toolkit, in the order an owner thinks about it: Shop, Record sale, Inventory, Customers, Invoices, Bookkeeping, Reports.
     ...(hasSales && !organization?.isStaff ? [{ href: "/dashboard/sales", label: t.nav.recordSale, icon: ReceiptText, core: false }] : []),
     ...((lockedToolkit || unavailableToolkit) && !organization?.isStaff ? [{ href: "/dashboard/sales", label: t.nav.recordSale, icon: ReceiptText, core: false, locked: true, category: unavailableToolkit }] : []),

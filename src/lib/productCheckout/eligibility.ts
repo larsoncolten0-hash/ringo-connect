@@ -17,11 +17,12 @@ function platformAndProfileGate(settings: CommerceSettings, profile: ProfileRow 
   if (!settings.commerceEnabled || settings.commissionRate === null || settings.commissionRate === undefined) return "commerce_disabled";
   if (!settings.fapshiEnabled) return "payment_provider_unavailable";
   if (!profile || !profile.published || profile.is_demo) return "profile_unavailable";
-  if (isMusicProfile(profile)) return "music_profile_not_supported";
+  // Music & Entertainment artists sell merchandise through this same checkout (their songs and releases never do: those keep the Music purchase system),
+  // so there is no music refusal here any more. It is also gone from create_product_order() (supabase/migrations/2027-01-19_music_shop_product_orders.sql).
   return null;
 }
 
-/** Profile-level gates: platform switches, profile state, music refusal and currency. */
+/** Profile-level gates: platform switches, profile state and currency. (Music & Entertainment artists pass them like any other category.) */
 export function checkProfileEligibility(input: { settings: CommerceSettings; profile: ProfileRow | null }): CheckoutErrorCode | null {
   const { settings, profile } = input;
   const gate = platformAndProfileGate(settings, profile);
@@ -58,6 +59,9 @@ export function checkCommerceEligibility(input: {
 }): CheckoutErrorCode | null {
   const profileBlock = checkProfileEligibility({ settings: input.settings, profile: input.profile });
   if (profileBlock) return profileBlock;
+  // An artist's Shop is for merchandise. A digital product on a Music profile would be a song-like download sold outside the Music purchase system (its
+  // email delivery, access keys and receipts), so it is not offered there: songs and releases are sold only through the Music Store.
+  if (input.profile && isMusicProfile(input.profile) && input.product?.product_type === "digital") return "product_unavailable";
   return checkProductEligibility({ product: input.product, profileId: (input.profile as ProfileRow).id, quantity: input.quantity });
 }
 

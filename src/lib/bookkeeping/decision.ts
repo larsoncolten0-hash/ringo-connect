@@ -7,11 +7,14 @@ import { profileHasCategory, type CategoryId } from "@/lib/categories";
  *  modules serve every category; nothing is duplicated.
  *
  *  The Toolkit is a FINANCIAL layer (bookkeeping, invoices, payments, receivables, expenses, customers, reports). It is deliberately NOT offered yet for the
- *  categories whose revenue is owned by another Ringo system, because the Toolkit's totals would leave that revenue out: restaurant_food (restaurant orders),
- *  music_entertainment (music commerce) and events_experiences (ticketing). Those stay on their own sales tools until their semantics are reviewed.
+ *  categories whose revenue is owned by another Ringo system, because the Toolkit's totals would leave that revenue out: restaurant_food (restaurant orders)
+ *  and events_experiences (ticketing). Those stay on their own sales tools until their semantics are reviewed.
+ *  music_entertainment IS offered for its artist SHOP (merchandise sold through the Shop checkout, which the Toolkit counts like any Shop), with one honest limit: song,
+ *  release and ticket revenue stays in the Music systems and is NOT in these totals (the Toolkit screens say so, see MusicRevenueNotice).
  *  The model-facing meaning of each category lives in src/lib/ai/business/categories.ts (a test keeps the two in step). */
 export const BOOKKEEPING_CATEGORIES: readonly CategoryId[] = [
   "business_ecommerce",
+  "music_entertainment", // the artist shop: merchandise, manual sales, invoices, customers. Songs, releases and tickets stay in the Music systems (never copied into the books)
   "professional_services",
   "freelancers_creators",
   "beauty_wellness",
@@ -28,7 +31,7 @@ export const BOOKKEEPING_CATEGORIES: readonly CategoryId[] = [
 
 /** Stock tracking (Phase 4) is enforced for Business & E-commerce profiles by the database functions themselves (inv_start_tracking raises category_not_enabled
  *  for any other category), so the Inventory screens and the Ringo AI stock tools/drafts are offered only here until a migration widens that SQL check. */
-export const INVENTORY_CATEGORIES: readonly CategoryId[] = ["business_ecommerce", "church_ministries"]; // church_ministries needs supabase/migrations/2027-01-15_church_inventory.sql applied first
+export const INVENTORY_CATEGORIES: readonly CategoryId[] = ["business_ecommerce", "church_ministries", "music_entertainment"]; // music_entertainment needs supabase/migrations/2027-01-19b_music_shop_inventory.sql applied first // church_ministries needs supabase/migrations/2027-01-15_church_inventory.sql applied first
 
 /** Pure: whether a profile's categories include one with stock tracking. */
 export function categoryHasInventory(profile: { category?: string | null; categories?: string[] | null } | null | undefined): boolean {
