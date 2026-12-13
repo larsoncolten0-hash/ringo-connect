@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/server";
+import { authorizeRequest, PRIVATE_HEADERS } from "@/lib/music/access/http";
 import { NextResponse } from "next/server";
 
 // The one gate standing between "10-second preview" and "full song" — see
@@ -14,6 +15,11 @@ export async function GET(request: Request, { params }: { params: { id: string }
   if (!orderId) return NextResponse.json({ error: "Missing order reference." }, { status: 400 });
 
   const admin = createAdminClient();
+
+  // The order id is an identifier, not a secret: an ENFORCED order also needs a credential (checkout key, emailed key,
+  // grant, or a signed-in owner). Refused with the SAME message as every other refusal below, so nothing is revealed.
+  const access = await authorizeRequest(request, orderId);
+  if (!access.ok) return NextResponse.json({ error: "No verified purchase found for this track." }, { status: 403, headers: PRIVATE_HEADERS });
 
   const { data: track } = await admin.from("tracks").select("*").eq("id", params.id).maybeSingle();
   if (!track || !track.protected_audio_path) {
@@ -46,5 +52,5 @@ export async function GET(request: Request, { params }: { params: { id: string }
     return NextResponse.json({ error: "Could not generate access — try again." }, { status: 500 });
   }
 
-  return NextResponse.json({ url: signed.signedUrl, expiresIn: 600 });
+  return NextResponse.json({ url: signed.signedUrl, expiresIn: 600 }, { headers: PRIVATE_HEADERS });
 }

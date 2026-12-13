@@ -16,7 +16,9 @@ import type { MusicReceiptData } from "@/lib/musicReceipt";
 // dashboard) — same underlying order, different audience and different
 // job: this one has to say "I paid, here's my ticket" at a glance on a
 // phone screen, not itemize a transaction for bookkeeping.
-export default function ReceiptPageView({ data }: { data: MusicReceiptData }) {
+// `grant` is a short-lived credential the server minted for THIS order after it verified who is looking (see
+// src/lib/music/access); the PDF request sends it so the PDF route can authorise it without the long-lived key.
+export default function ReceiptPageView({ data, grant = null }: { data: MusicReceiptData; grant?: string | null }) {
   const { t, locale } = useLanguage();
   const router = useRouter();
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -57,7 +59,7 @@ export default function ReceiptPageView({ data }: { data: MusicReceiptData }) {
   const downloadPdf = async () => {
     setDownloading(true);
     try {
-      const res = await fetch(`/api/music/orders/${data.orderId}/receipt-pdf`);
+      const res = await fetch(`/api/music/orders/${data.orderId}/receipt-pdf`, { headers: grant ? { "x-order-grant": grant } : undefined });
       if (!res.ok) return;
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);

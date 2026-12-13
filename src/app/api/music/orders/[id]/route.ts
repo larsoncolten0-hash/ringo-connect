@@ -1,13 +1,25 @@
 import { createAdminClient } from "@/lib/supabase/server";
 import { checkAndConfirmFapshiOrder } from "@/lib/musicOrderPayment";
+import { retryMusicDeliveryIfDue } from "@/lib/music/delivery/hooks";
+import { authorizeRequest, PRIVATE_HEADERS } from "@/lib/music/access/http";
 import { NextResponse } from "next/server";
 
-// Public, unauthenticated — same reasoning as the restaurant equivalent:
-// the order's `id` is a random UUID handed to the fan at checkout, never
-// listable, so knowing it is itself the access control.
+// Reachable without a login (a guest checkout has no account), but the order's id is NOT the access control: the caller needs a
+// credential (the checkout key the buyer's browser holds, a grant, a signed-in owner, or — for orders that predate the control —
+// the legacy policy), see src/lib/music/access/engine.ts. The decision is made BEFORE the order is read, and "no such order",
+// "protected order" and "wrong credential" are one identical 404, so this cannot be used to probe which ids exist, to read
+// anything about an order, or to trigger the payment re-check below for someone else's order. (The buyer's payment progress
+// during checkout comes from /pay-status, which returns the status only.)
 export const dynamic = "force-dynamic";
+// A confirmation here may also send the purchased MP3 by email (attachment download + upload).
+export const maxDuration = 60;
 
-export async function GET(_request: Request, { params }: { params: { id: string } }) {
+export async function GET(request: Request, { params }: { params: { id: string } }) {
+  const notFound = () => NextResponse.json({ error: "Order not found." }, { status: 404, headers: PRIVATE_HEADERS });
+
+  const access = await authorizeRequest(request, params.id);
+  if (!access.ok) return notFound();
+
   const admin = createAdminClient();
 
   const { data: order } = await admin
@@ -16,7 +28,7 @@ export async function GET(_request: Request, { params }: { params: { id: string 
     .eq("id", params.id)
     .maybeSingle();
 
-  if (!order) return NextResponse.json({ error: "Order not found." }, { status: 404 });
+  if (!order) return notFound();
 
   // MusicStorePage's confirmation screen polls this route every 4s for as
   // long as the fan has it open — piggyback a real Fapshi re-check onto
@@ -37,32 +49,39 @@ export async function GET(_request: Request, { params }: { params: { id: string 
     }
   }
 
-  return NextResponse.json({
-    id: order.id,
-    order_number: order.order_number,
-    status: order.status,
-    payment_method: order.payment_method,
-    payment_status: paymentStatus,
-    pending_fapshi_trans_id: order.pending_fapshi_trans_id,
-    subtotal: order.subtotal,
-    total: order.total,
-    created_at: order.created_at,
-    artist_name: order.profiles?.name || order.profiles?.username,
-    currency: order.profiles?.currency || "USD",
-    items: (order.music_order_items || []).map((i: any) => ({
-      id: i.id,
-      item_type: i.item_type,
-      track_id: i.track_id,
-      name: i.name_snapshot,
-      price: i.price_snapshot,
-      quantity: i.quantity,
-      line_total: i.line_total,
-      // A ticket line's individual digital passes — one per physical
-      // ticket (quantity 3 → 3 codes), each opens its own QR pass page at
-      // /m/[username]/ticket-pass/[ticket_code]. Empty for every non-ticket
-      // line (digital_tickets is only ever populated for item_type
-      // 'ticket' — see /api/music/orders POST).
-      tickets: (i.digital_tickets || []).map((dt: any) => ({ id: dt.id, code: dt.ticket_code, status: dt.status })),
-    })),
-  });
+  // Already paid (just now, or on an earlier poll): give any unfinished MP3 email delivery another chance. A no-op
+  // once it has been sent, and backs off between failed attempts.
+  if (paymentStatus === "paid") await retryMusicDeliveryIfDue(order.id);
+
+  // Internal payment references are never part of a response: the browser only learns whether a payment is pending.
+  const paymentPending = !!order.pending_fapshi_trans_id;
+
+  return NextResponse.json(
+    {
+      id: order.id,
+      order_number: order.order_number,
+      status: order.status,
+      payment_method: order.payment_method,
+      payment_status: paymentStatus,
+      payment_pending: paymentPending,
+      subtotal: order.subtotal,
+      total: order.total,
+      created_at: order.created_at,
+      artist_name: order.profiles?.name || order.profiles?.username,
+      currency: order.profiles?.currency || "USD",
+      items: (order.music_order_items || []).map((i: any) => ({
+        id: i.id,
+        item_type: i.item_type,
+        track_id: i.track_id,
+        name: i.name_snapshot,
+        price: i.price_snapshot,
+        quantity: i.quantity,
+        line_total: i.line_total,
+        // A ticket line's individual digital passes — one per physical ticket (quantity 3 → 3 codes), each opens its own
+        // QR pass page at /m/[username]/ticket-pass/[code]. Empty for every non-ticket line.
+        tickets: (i.digital_tickets || []).map((dt: any) => ({ id: dt.id, code: dt.ticket_code, status: dt.status })),
+      })),
+    },
+    { headers: PRIVATE_HEADERS }
+  );
 }

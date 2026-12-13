@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, ShoppingCart, X, Plus, Minus, Play, Pause, Download, Check, Loader2, Heart, Smartphone, Ticket as TicketIcon } from "lucide-react";
 import { useLanguage } from "@/components/LanguageProvider";
+import { isValidDeliveryEmail } from "@/lib/music/delivery/email";
 import { formatPrice } from "@/lib/currency";
 import { getMusicRole } from "@/lib/categories";
 import { eventHasTickets } from "@/lib/ticketTypes";
@@ -87,6 +88,9 @@ export default function MusicStorePage({ profile }: { profile: any }) {
   // has already permanently failed.
   const [mmTerminalFailure, setMmTerminalFailure] = useState(false);
   const [placedOrder, setPlacedOrder] = useState<{ id: string; order_number: number } | null>(null);
+  // The random credential the server hands this browser once at checkout (see src/lib/music/access). Held in memory only, sent
+  // with the order poll and the Play/Download calls, and added to the receipt link — the order id alone no longer opens them.
+  const [orderKey, setOrderKey] = useState<string | null>(null);
   const [orderDetail, setOrderDetail] = useState<any>(null);
   const pollTimer = useRef<ReturnType<typeof setInterval>>();
   const pollAttempts = useRef(0);
@@ -174,6 +178,7 @@ export default function MusicStorePage({ profile }: { profile: any }) {
     });
   };
 
+  const needsDeliveryEmail = cart.some((l) => l.itemType === "song" || l.itemType === "release");
   const total = cart.reduce((sum, l) => sum + l.price * l.quantity, 0);
   const itemCount = cart.reduce((sum, l) => sum + l.quantity, 0);
 
@@ -181,6 +186,11 @@ export default function MusicStorePage({ profile }: { profile: any }) {
     setError("");
     if (!name.trim() || !phone.trim()) {
       setError(t.restaurant.orderRequiredError);
+      return;
+    }
+    // A song or release is delivered by email: it needs a real address (the server enforces the same rule).
+    if (needsDeliveryEmail && !isValidDeliveryEmail(email)) {
+      setError(t.music.emailRequiredError);
       return;
     }
     setSubmitting(true);
@@ -193,6 +203,7 @@ export default function MusicStorePage({ profile }: { profile: any }) {
           customer_name: name.trim(),
           customer_phone: phone.trim(),
           customer_email: email.trim(),
+          locale,
           payment_method: paymentMethod,
           items: cart.map((l) => ({
             item_type: l.itemType,
@@ -205,9 +216,10 @@ export default function MusicStorePage({ profile }: { profile: any }) {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || t.restaurant.orderFailedError);
+        setError(data.code === "email_required" ? t.music.emailRequiredError : data.error || t.restaurant.orderFailedError);
         return;
       }
+      setOrderKey(typeof data.access_key === "string" ? data.access_key : null);
       setPlacedOrder({ id: data.id, order_number: data.order_number });
 
       // The only payment method right now is a real, automatically-
@@ -243,7 +255,7 @@ export default function MusicStorePage({ profile }: { profile: any }) {
         setStep("mm-error");
         return;
       }
-      if (!res.ok || !data.transId) {
+      if (!res.ok || !data.started) {
         // Couldn't even start the charge (Fapshi disabled, bad number,
         // etc.) — never trap the fan here. Fall back to the same
         // "pending confirmation" path a declared cash/card order already
@@ -305,7 +317,7 @@ export default function MusicStorePage({ profile }: { profile: any }) {
     if (!placedOrder) return;
     const poll = async () => {
       try {
-        const res = await fetch(`/api/music/orders/${placedOrder.id}`);
+        const res = await fetch(`/api/music/orders/${placedOrder.id}`, { headers: orderKey ? { "x-order-key": orderKey } : undefined });
         if (res.ok) setOrderDetail(await res.json());
       } catch {
         // transient network error — next tick tries again
@@ -314,7 +326,7 @@ export default function MusicStorePage({ profile }: { profile: any }) {
     poll();
     const interval = setInterval(poll, 4000);
     return () => clearInterval(interval);
-  }, [placedOrder]);
+  }, [placedOrder, orderKey]);
 
   // The order-detail poll above keeps re-checking Fapshi in the background
   // (server-side, in the /api/music/orders/[id] route) even after the fast
@@ -337,7 +349,7 @@ export default function MusicStorePage({ profile }: { profile: any }) {
   // left to auto-confirm) or a Mobile Money attempt that has already
   // permanently failed, for which no further automatic confirmation will
   // ever arrive either.
-  const autoConfirmPending = !!orderDetail?.pending_fapshi_trans_id && orderDetail?.payment_status !== "paid" && !mmTerminalFailure;
+  const autoConfirmPending = !!orderDetail?.payment_pending && orderDetail?.payment_status !== "paid" && !mmTerminalFailure;
 
   if (step === "confirmation" && placedOrder) {
     return (
@@ -354,7 +366,7 @@ export default function MusicStorePage({ profile }: { profile: any }) {
           {orderDetail?.items?.some((i: any) => i.item_type === "song" || i.item_type === "release") && (
             <p className="text-xs" style={{ opacity: 0.6 }}>
               {orderDetail.payment_status === "paid"
-                ? t.music.emailDeliveryNote
+                ? t.music.emailDeliveryOnItsWayNote
                 : autoConfirmPending
                 ? t.music.purchasePendingAutoNote
                 : t.music.purchasePendingNote}
@@ -367,6 +379,7 @@ export default function MusicStorePage({ profile }: { profile: any }) {
                 key={item.id}
                 item={item}
                 orderId={placedOrder.id}
+                orderKey={orderKey}
                 paid={orderDetail?.payment_status === "paid"}
                 accent={accent}
                 currency={currency}
@@ -379,7 +392,7 @@ export default function MusicStorePage({ profile }: { profile: any }) {
 
           {orderDetail?.payment_status === "paid" && (
             <Link
-              href={`/m/${profile.username}/receipt/${placedOrder.id}`}
+              href={`/m/${profile.username}/receipt/${placedOrder.id}${orderKey ? `?k=${encodeURIComponent(orderKey)}` : ""}`}
               className="flex items-center justify-center gap-2 py-2.5 px-5 rounded-full text-sm font-semibold text-white mt-1"
               style={{ backgroundColor: accent }}
             >
@@ -608,8 +621,8 @@ export default function MusicStorePage({ profile }: { profile: any }) {
                 <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder={t.restaurant.phonePlaceholder} inputMode="tel" className="border rounded-card px-3.5 py-2.5 text-sm" style={{ borderColor: "#E5E7EB" }} />
               </label>
               <label className="flex flex-col gap-1.5">
-                <span className="text-xs font-medium" style={{ opacity: 0.7 }}>{t.music.emailLabel}</span>
-                <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t.music.emailPlaceholder} inputMode="email" className="border rounded-card px-3.5 py-2.5 text-sm" style={{ borderColor: "#E5E7EB" }} />
+                <span className="text-xs font-medium" style={{ opacity: 0.7 }}>{needsDeliveryEmail ? t.music.emailLabelRequired : t.music.emailLabel}</span>
+                <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t.music.emailPlaceholder} inputMode="email" type="email" autoComplete="email" required={needsDeliveryEmail} className="border rounded-card px-3.5 py-2.5 text-sm" style={{ borderColor: "#E5E7EB" }} />
               </label>
 
               <div>
@@ -788,6 +801,7 @@ function StoreCard({
 function PurchasedItem({
   item,
   orderId,
+  orderKey,
   paid,
   accent,
   currency,
@@ -797,6 +811,7 @@ function PurchasedItem({
 }: {
   item: any;
   orderId: string;
+  orderKey: string | null;
   paid: boolean;
   accent: string;
   currency: string;
@@ -814,7 +829,7 @@ function PurchasedItem({
   const fetchSignedUrl = async (download: boolean) => {
     if (!item.track_id) return null;
     const res = await fetch(`/api/music/tracks/${item.track_id}/audio?order=${orderId}`, {
-      headers: download ? { "x-download": "1" } : undefined,
+      headers: { ...(download ? { "x-download": "1" } : {}), ...(orderKey ? { "x-order-key": orderKey } : {}) },
     });
     const data = await res.json().catch(() => null);
     // Surfaced rather than swallowed — a stale/expired session, or a

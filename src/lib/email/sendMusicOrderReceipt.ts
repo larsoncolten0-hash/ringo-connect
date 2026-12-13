@@ -2,6 +2,8 @@ import { sendEmail } from "@/lib/email/provider";
 import { renderReceiptEmail } from "@/lib/email/renderReceiptEmail";
 import { formatPrice } from "@/lib/currency";
 import { formatOrderNumber, formatReceiptNumber } from "@/lib/receiptNumber";
+import { buildAccessDeps } from "@/lib/music/access/deps";
+import { mintEmailKey } from "@/lib/music/access/engine";
 
 // Called from every place a music order can become 'paid' — the automatic
 // Fapshi confirmation (src/lib/musicOrderPayment.ts) and the artist's
@@ -47,7 +49,11 @@ export async function sendMusicOrderReceiptEmail(client: any, orderId: string): 
   // — it already links out to each purchased ticket's own QR pass and
   // covers Play/Download for a song/release too, so one link still covers
   // every item type in the order without enumerating per-item links here.
-  const ctaUrl = profile?.username ? `${siteUrl}/m/${profile.username}/receipt/${orderId}` : null;
+  // The order id alone no longer opens the receipt or its PDF, so the links carry a fresh random credential minted for this
+  // email (only its hash is stored). If none can be minted (access tables not installed) the links are the plain legacy ones.
+  const emailKey = await mintEmailKey(buildAccessDeps(), orderId);
+  const keyQuery = emailKey ? `?k=${encodeURIComponent(emailKey)}` : "";
+  const ctaUrl = profile?.username ? `${siteUrl}/m/${profile.username}/receipt/${orderId}${keyQuery}` : null;
   const receiptNumber = formatReceiptNumber(order.order_number);
 
   const items = (order.music_order_items || []) as any[];
@@ -61,7 +67,7 @@ export async function sendMusicOrderReceiptEmail(client: any, orderId: string): 
     total: formatPrice(order.total, currency),
     ctaUrl,
     ctaLabel: hasTickets ? "View ticket & receipt" : "View your purchase",
-    secondaryUrl: ctaUrl ? `${siteUrl}/api/music/orders/${orderId}/receipt-pdf` : null,
+    secondaryUrl: ctaUrl ? `${siteUrl}/api/music/orders/${orderId}/receipt-pdf${keyQuery}` : null,
     secondaryLabel: `Download receipt (${receiptNumber})`,
     footerNote: `Thanks for supporting ${artistName}.`,
   });

@@ -5,6 +5,8 @@ import { getMusicPayoutSettings, getEffectiveMusicCommissionRate } from "@/lib/m
 import { sendMusicOrderReceiptEmail } from "@/lib/email/sendMusicOrderReceipt";
 import { sendPushAndBellToUser } from "@/lib/push/withBell";
 import { formatPrice } from "@/lib/currency";
+import { buildDeliveryDeps } from "@/lib/music/delivery/deps";
+import { activateVerifiedDelivery, processDelivery } from "@/lib/music/delivery/engine";
 
 // Shared by /api/music/orders/[id]/pay-status (the short active-polling
 // window right after a fan starts a Mobile Money payment) AND
@@ -130,6 +132,16 @@ export async function checkAndConfirmFapshiOrder(
       // confirmation the fan is actually waiting on — see the function's
       // own comment for why this is safe to just log and move on.
       console.error(`music order receipt email threw for order ${order.id}:`, err);
+    }
+
+    // Automatic MP3 delivery (src/lib/music/delivery). Reached ONLY here, after Fapshi confirmed this order's own
+    // transaction for this amount (the checks above). Never able to fail the confirmation the fan is waiting on;
+    // anything that goes wrong is retried from the polling/cron paths via retryDelivery.
+    try {
+      const deliveryDeps = buildDeliveryDeps(admin);
+      if ((await activateVerifiedDelivery(deliveryDeps, order.id)) === "activated") await processDelivery(deliveryDeps, order.id);
+    } catch (err) {
+      console.error(`music delivery threw for order ${order.id}:`, err);
     }
   }
 

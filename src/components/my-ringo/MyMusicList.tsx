@@ -2,7 +2,7 @@
 
 /* eslint-disable @next/next/no-img-element */
 import { useEffect, useState } from "react";
-import { Check, Download, HardDriveDownload, Loader2, Pause, Play, Shuffle, WifiOff } from "lucide-react";
+import { Check, Download, HardDriveDownload, Loader2, Mail, Pause, Play, Shuffle, WifiOff } from "lucide-react";
 import { useLanguage } from "@/components/LanguageProvider";
 import type { LibraryTrack } from "@/lib/customer/activity";
 import { usePlayer } from "./player/MusicPlayerProvider";
@@ -69,6 +69,35 @@ export default function MyMusicList({ tracks }: { tracks: LibraryTrack[] }) {
       setDownloadError(track.key);
     } finally {
       setDownloadingKey(null);
+    }
+  };
+
+  // "Email me this song" — asks the server to re-send the purchase email. The server re-verifies the purchase,
+  // sends only to the address given at checkout and rate limits it; this just shows what it answered.
+  const [emailBusyKey, setEmailBusyKey] = useState<string | null>(null);
+  const [emailNote, setEmailNote] = useState<{ key: string; text: string; ok: boolean } | null>(null);
+  const emailMe = async (track: LibraryTrack) => {
+    if (emailBusyKey) return;
+    setEmailBusyKey(track.key);
+    setEmailNote(null);
+    const lib = t.myRingo.library;
+    try {
+      const res = await fetch("/api/customer/music/resend", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ order_id: track.orderId }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.result === "sent") setEmailNote({ key: track.key, text: lib.emailSent, ok: true });
+      else if (res.ok && data?.result === "queued") setEmailNote({ key: track.key, text: lib.emailQueued, ok: true });
+      else if (res.ok && data?.result === "cooldown") setEmailNote({ key: track.key, text: lib.emailCooldown, ok: false });
+      else if (res.ok && data?.result === "no_email") setEmailNote({ key: track.key, text: lib.emailNoAddress, ok: false });
+      else if (res.ok && data?.result === "not_eligible") setEmailNote({ key: track.key, text: lib.emailNotEligible, ok: false });
+      else setEmailNote({ key: track.key, text: lib.emailFailed, ok: false });
+    } catch {
+      setEmailNote({ key: track.key, text: lib.emailFailed, ok: false });
+    } finally {
+      setEmailBusyKey(null);
     }
   };
 
@@ -142,6 +171,17 @@ export default function MyMusicList({ tracks }: { tracks: LibraryTrack[] }) {
                   )}
                   {track.canDownload && (
                     <button
+                      onClick={() => emailMe(track)}
+                      disabled={!!emailBusyKey || !offline.online}
+                      aria-label={`${t.myRingo.library.emailMe}: ${track.title}`}
+                      title={t.myRingo.library.emailMe}
+                      className="flex h-10 w-10 items-center justify-center rounded-full text-ringo-muted transition hover:bg-ringo-muted/10 disabled:opacity-40"
+                    >
+                      {emailBusyKey === track.key ? <Loader2 size={17} className="animate-spin" /> : <Mail size={17} />}
+                    </button>
+                  )}
+                  {track.canDownload && (
+                    <button
                       onClick={() => download(track)}
                       disabled={!!downloadingKey || !offline.online}
                       aria-label={`${t.myRingo.library.download}: ${track.title}`}
@@ -161,6 +201,11 @@ export default function MyMusicList({ tracks }: { tracks: LibraryTrack[] }) {
                 </div>
               </div>
               {unavailable && <p className="mt-2 text-xs text-ringo-muted">{t.myRingo.offline.needsSave}</p>}
+              {emailNote?.key === track.key && (
+                <p role="status" className={`mt-2 text-xs ${emailNote.ok ? "text-emerald-600" : "text-red-600"}`}>
+                  {emailNote.text}
+                </p>
+              )}
               {downloadError === track.key && (
                 <p role="alert" className="mt-2 text-xs text-red-600">
                   {t.myRingo.library.downloadFailed}

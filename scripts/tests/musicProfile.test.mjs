@@ -17,6 +17,8 @@ import { PHASE32_FILES } from "./phase32Files.mjs"; // the Smart Card QR claim r
 import { isPhase2File } from "./phase2Files.mjs";
 import { isPhase16ProtectedFile } from "./phase16Files.mjs"; // security remediation: the exact files (billing webhook / upgrade stub, package files, next-env.d.ts) it changes on purpose
 import { legacyTranslationsSource } from "./i18nSource.mjs"; // the dictionaries are two modules now; this rebuilds the old single-file text byte for byte
+import { MUSIC_DELIVERY_FILES } from "./musicDeliveryFiles.mjs"; // MP3 email delivery: its exact files (three music-order routes) are exempt from the "API untouched" checks
+import { PUBLIC_CATALOG_CACHE_FILES } from "./publicCatalogCacheFiles.mjs"; // the public plans / add-ons cache: its three admin save routes are exempt likewise
 
 const require = createRequire(import.meta.url);
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
@@ -290,11 +292,50 @@ await test("a protected track is still sold only through its detail page and a p
   const h = render(music());
   assert.ok(!h.includes('src="/p.mp3"') && !/<audio/.test(h), "the page ships no <audio> element or source in the HTML (the single audio element is created on play by useTrackPlayback)");
   assert.ok(!h.includes("protected_audio_path") && !h.includes('"x"'), "the protected path never reaches the page");
-  assert.equal(git(`diff --name-only HEAD -- src/components/music/useTrackPlayback.ts src/lib/music/previewLimit.ts src/lib/music/currency.ts src/lib/currency.ts src/app/api`).split("\n").filter((f) => f.trim() && f.trim() !== "src/app/api/admin/branding/route.ts" && f.trim() !== "src/app/api/integrations/whatsapp/webhook/route.ts" && !PHASE30_FILES.has(f.trim()) && !PHASE32_FILES.has(f.trim())).join(","), "", "playback, preview limit, currency and every API route are untouched by the redesign (the performance project only adds a cache refresh to the admin branding save, proven in performance.test.mjs)");
+  assert.equal(git(`diff --name-only HEAD -- src/components/music/useTrackPlayback.ts src/lib/music/previewLimit.ts src/lib/music/currency.ts src/lib/currency.ts src/app/api`).split("\n").filter((f) => f.trim() && f.trim() !== "src/app/api/admin/branding/route.ts" && f.trim() !== "src/app/api/integrations/whatsapp/webhook/route.ts" && !PHASE30_FILES.has(f.trim()) && !PHASE32_FILES.has(f.trim()) && !MUSIC_DELIVERY_FILES.has(f.trim()) && !PUBLIC_CATALOG_CACHE_FILES.has(f.trim())).join(","), "", "playback, preview limit, currency and every API route are untouched by the redesign (the performance project only adds a cache refresh to the admin branding save, proven in performance.test.mjs)");
   for (const f of ["src/components/music/ItemDetailPage.tsx", "src/components/music/MusicStorePage.tsx"]) {
     const changed = git(`diff -U0 HEAD -- ${f}`).split("\n").filter((l) => /^[-+]/.test(l) && !/^(---|\+\+\+)/.test(l));
     const IMAGE_FIT_LINES = ["className=\"w-full aspect-square\"","imgClassName=\"object-cover\"","className=\"w-full aspect-square bg-[#F3F4F6]\"","imgClassName=\"object-contain\""]; // phase 31: the merch photo's fit (display only), exact lines
-    assert.ok(changed.every((l) => /OptImg|<img|no-img-element|^[-+]import /.test(l) || (f.endsWith("MusicStorePage.tsx") && IMAGE_FIT_LINES.includes(l.slice(1).trim()))), `${f}: only image tags changed (the storefront, purchase and playback code is untouched)`);
+    const rest = changed.filter((l) => !(/OptImg|<img|no-img-element|^[-+]import /.test(l) || (f.endsWith("MusicStorePage.tsx") && IMAGE_FIT_LINES.includes(l.slice(1).trim()))));
+    // MP3 email delivery + order access: the checkout form needs a real email for a song / release and keeps the order's access key. The non-image lines it changes are listed EXACTLY, with multiplicity (added "+" and replaced "-" lines): any other edit to this file still fails.
+    const MUSIC_DELIVERY_STORE_LINES = [
+          "+// The random credential the server hands this browser once at checkout (see src/lib/music/access). Held in memory only, sent",
+          "+// with the order poll and the Play/Download calls, and added to the receipt link — the order id alone no longer opens them.",
+          "+const [orderKey, setOrderKey] = useState<string | null>(null);",
+          "+const needsDeliveryEmail = cart.some((l) => l.itemType === \"song\" || l.itemType === \"release\");",
+          "+// A song or release is delivered by email: it needs a real address (the server enforces the same rule).",
+          "+if (needsDeliveryEmail && !isValidDeliveryEmail(email)) {",
+          "+setError(t.music.emailRequiredError);",
+          "+return;",
+          "+}",
+          "+locale,",
+          "-setError(data.error || t.restaurant.orderFailedError);",
+          "+setError(data.code === \"email_required\" ? t.music.emailRequiredError : data.error || t.restaurant.orderFailedError);",
+          "+setOrderKey(typeof data.access_key === \"string\" ? data.access_key : null);",
+          "-if (!res.ok || !data.transId) {",
+          "+if (!res.ok || !data.started) {",
+          "-const res = await fetch(`/api/music/orders/${placedOrder.id}`);",
+          "+const res = await fetch(`/api/music/orders/${placedOrder.id}`, { headers: orderKey ? { \"x-order-key\": orderKey } : undefined });",
+          "-}, [placedOrder]);",
+          "+}, [placedOrder, orderKey]);",
+          "-const autoConfirmPending = !!orderDetail?.pending_fapshi_trans_id && orderDetail?.payment_status !== \"paid\" && !mmTerminalFailure;",
+          "+const autoConfirmPending = !!orderDetail?.payment_pending && orderDetail?.payment_status !== \"paid\" && !mmTerminalFailure;",
+          "-? t.music.emailDeliveryNote",
+          "+? t.music.emailDeliveryOnItsWayNote",
+          "+orderKey={orderKey}",
+          "-href={`/m/${profile.username}/receipt/${placedOrder.id}`}",
+          "+href={`/m/${profile.username}/receipt/${placedOrder.id}${orderKey ? `?k=${encodeURIComponent(orderKey)}` : \"\"}`}",
+          "-<span className=\"text-xs font-medium\" style={{ opacity: 0.7 }}>{t.music.emailLabel}</span>",
+          "-<input value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t.music.emailPlaceholder} inputMode=\"email\" className=\"border rounded-card px-3.5 py-2.5 text-sm\" style={{ borderColor: \"#E5E7EB\" }} />",
+          "+<span className=\"text-xs font-medium\" style={{ opacity: 0.7 }}>{needsDeliveryEmail ? t.music.emailLabelRequired : t.music.emailLabel}</span>",
+          "+<input value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t.music.emailPlaceholder} inputMode=\"email\" type=\"email\" autoComplete=\"email\" required={needsDeliveryEmail} className=\"border rounded-card px-3.5 py-2.5 text-sm\" style={{ borderColor: \"#E5E7EB\" }} />",
+          "+orderKey,",
+          "+orderKey: string | null;",
+          "-headers: download ? { \"x-download\": \"1\" } : undefined,",
+          "+headers: { ...(download ? { \"x-download\": \"1\" } : {}), ...(orderKey ? { \"x-order-key\": orderKey } : {}) },"
+    ];
+    if (f.endsWith("MusicStorePage.tsx") && MUSIC_DELIVERY_FILES.has(f) && rest.length) assert.deepEqual(rest.map((l) => l[0] + l.slice(1).trim()).sort(), [...MUSIC_DELIVERY_STORE_LINES].sort(), `${f}: only image tags and the exact checkout-email lines changed`);
+    else assert.equal(rest.length, 0, `${f}: only image tags changed (the storefront, purchase and playback code is untouched)`);
   }
 });
 await test("10-second preview: the shared playback hook still enforces MAX_PREVIEW_SECONDS and the redesign only calls it", () => {
@@ -416,7 +457,7 @@ await test("Merch page analytics: a product tap goes through the existing /api/t
   assert.match(strip(raw("src/components/music/profile/MusicSections.tsx")), /onClick=\{\(\) => logClick\("product", p\.id/, "and so does every grid card");
   const before = strip(raw("src/components/ProfileView.tsx"));
   assert.match(before, /fetch\("\/api\/track"/, "ProfileView's own tracking is untouched");
-  assert.equal(git("diff --name-only HEAD -- src/app/api src/lib/pixelClient.ts src/lib/pixelEvents.ts src/lib/pixelTracking.ts").split("\n").filter((f) => f.trim() && f.trim() !== "src/app/api/admin/branding/route.ts" && f.trim() !== "src/app/api/integrations/whatsapp/webhook/route.ts" && f.trim() !== "src/lib/pixelTracking.ts" && !PHASE30_FILES.has(f.trim()) && !PHASE32_FILES.has(f.trim())).join(","), "", "the analytics implementation itself is unchanged");
+  assert.equal(git("diff --name-only HEAD -- src/app/api src/lib/pixelClient.ts src/lib/pixelEvents.ts src/lib/pixelTracking.ts").split("\n").filter((f) => f.trim() && f.trim() !== "src/app/api/admin/branding/route.ts" && f.trim() !== "src/app/api/integrations/whatsapp/webhook/route.ts" && f.trim() !== "src/lib/pixelTracking.ts" && !PHASE30_FILES.has(f.trim()) && !PHASE32_FILES.has(f.trim()) && !MUSIC_DELIVERY_FILES.has(f.trim()) && !PUBLIC_CATALOG_CACHE_FILES.has(f.trim())).join(","), "", "the analytics implementation itself is unchanged");
   // the product-completeness phase (phase27Files.mjs) adds ONE switch to pixelTracking.ts so optional Meta / TikTok sending can be turned off; nothing else in that file may change
   const ptChanged = git("diff -U0 HEAD -- src/lib/pixelTracking.ts").split("\n").filter((l) => /^[-+]/.test(l) && !/^(---|\+\+\+)/.test(l));
   assert.ok(ptChanged.every((l) => /^\+/.test(l) && /OPTIONAL_TRACKING_ENABLED/.test(l)), "pixelTracking.ts: only the optional-tracking switch was added: " + ptChanged.join(" | "));

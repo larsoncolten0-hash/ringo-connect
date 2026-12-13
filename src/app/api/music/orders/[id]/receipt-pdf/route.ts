@@ -2,11 +2,11 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
 import QRCode from "qrcode";
 import { getMusicReceiptData } from "@/lib/musicReceipt";
 import { formatPrice } from "@/lib/currency";
+import { authorizeRequest, PRIVATE_HEADERS } from "@/lib/music/access/http";
 import { NextResponse } from "next/server";
 
-// Public — same "the order id is the access control" posture as the web
-// receipt page and every other guest-facing order route in this app (see
-// getMusicReceiptData's own comment). Generated fresh on every request
+// Needs a credential (checkout key, emailed key, grant, or a signed-in owner) — the order id alone is not enough for an
+// enforced order (see src/lib/music/access/engine.ts; legacy orders follow MUSIC_LEGACY_ORDER_ACCESS). Generated fresh on every request
 // rather than cached/stored: it's cheap (one query + a few hundred
 // milliseconds of drawing), and always reflects the order's current
 // payment_status with no separate cache to invalidate when Fapshi confirms
@@ -43,10 +43,12 @@ function wrapText(font: PDFFont, text: string, maxWidth: number, fontSize: numbe
   return lines;
 }
 
-export async function GET(_request: Request, { params }: { params: { id: string } }) {
-  const data = await getMusicReceiptData(params.id);
-  if (!data) return NextResponse.json({ error: "Order not found." }, { status: 404 });
-
+export async function GET(request: Request, { params }: { params: { id: string } }) {
+  // The decision comes FIRST: no receipt data (name, email, items, ticket codes) is read, and no Fapshi re-check runs, for a caller
+  // who has not been authorised. "No such order" and "not yours" are the same 404, so this cannot be used to probe which ids exist.
+  const access = await authorizeRequest(request, params.id);
+  const data = access.ok ? await getMusicReceiptData(params.id) : null;
+  if (!data) return NextResponse.json({ error: "Order not found." }, { status: 404, headers: PRIVATE_HEADERS });
   const pdf = await PDFDocument.create();
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -224,7 +226,7 @@ export async function GET(_request: Request, { params }: { params: { id: string 
     headers: {
       "Content-Type": "application/pdf",
       "Content-Disposition": `attachment; filename="${data.receiptNumber}.pdf"`,
-      "Cache-Control": "private, no-store",
+      ...PRIVATE_HEADERS,
     },
   });
 }

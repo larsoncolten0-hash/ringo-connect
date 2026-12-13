@@ -3,6 +3,11 @@ import { profileHasCategory } from "@/lib/categories";
 import { sendPushAndBellToUser } from "@/lib/push/withBell";
 import { linkOrderToSessionCustomer } from "@/lib/customer/orderLinks";
 import { dashboardMusicOrderLink } from "@/lib/notificationLinks";
+import { isValidDeliveryEmail } from "@/lib/music/delivery/email";
+import { buildDeliveryDeps } from "@/lib/music/delivery/deps";
+import { registerDeliveryAtCheckout } from "@/lib/music/delivery/engine";
+import { buildAccessDeps } from "@/lib/music/access/deps";
+import { createCheckoutAccess } from "@/lib/music/access/engine";
 import { NextResponse } from "next/server";
 
 type CartLine = {
@@ -38,6 +43,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Name and phone number are required." }, { status: 400 });
   }
   if (lines.length === 0) return NextResponse.json({ error: "Your cart is empty." }, { status: 400 });
+  // A song or release is delivered by email, so it needs a deliverable address. Checked before anything below
+  // reserves ticket inventory. Tickets and merch alone keep the email optional, exactly as before.
+  if (lines.some((l) => l?.item_type === "song" || l?.item_type === "release") && !isValidDeliveryEmail(customerEmail)) {
+    return NextResponse.json({ error: "A valid email address is required to receive your music.", code: "email_required" }, { status: 400 });
+  }
 
   const { data: profile } = await admin.from("profiles").select("*").eq("id", profileId).eq("published", true).single();
   if (!profile || !profileHasCategory(profile, "music_entertainment")) {
@@ -295,6 +305,17 @@ export async function POST(request: Request) {
     .insert(orderItems.map((i) => ({ ...i, order_id: order.id })))
     .select();
 
+  // Register the MP3 email delivery for this order. It starts 'awaiting_payment' and can never send until the
+  // server verifies the Fapshi payment. Best effort: a failure here must never break checkout (the delivery row is
+  // also created on payment confirmation if this insert did not happen).
+  if (orderItems.some((i) => i.item_type === "song" || i.item_type === "release")) {
+    try {
+      await registerDeliveryAtCheckout(buildDeliveryDeps(admin), order.id, customerEmail, body?.locale);
+    } catch (err) {
+      console.error("music delivery registration failed:", err);
+    }
+  }
+
   // Real digital tickets — one row per physical ticket, so a quantity-3
   // line becomes 3 independently valid/used/cancelled passes (see
   // digital_tickets in the migration). Covers both multi-tier and legacy
@@ -358,5 +379,13 @@ export async function POST(request: Request) {
   // If a Ringo customer is signed in, remember this order as theirs (session-derived; a guest checkout is unchanged).
   await linkOrderToSessionCustomer("music_order", order.id);
 
-  return NextResponse.json({ id: order.id, order_number: order.order_number });
+  // Every new order is ENFORCED from its first second: its receipt, receipt PDF, order detail and audio need a credential,
+  // not just its id. The random checkout key is handed to this buyer's browser exactly once (only its hash is stored). If
+  // the access tables are not installed yet this returns null and the order simply stays a legacy order.
+  const accessKey = await createCheckoutAccess(buildAccessDeps(admin), order.id);
+
+  return NextResponse.json(
+    { id: order.id, order_number: order.order_number, ...(accessKey ? { access_key: accessKey } : {}) },
+    { headers: { "Cache-Control": "private, no-store" } }
+  );
 }

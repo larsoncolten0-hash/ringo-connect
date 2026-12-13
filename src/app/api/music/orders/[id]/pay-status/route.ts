@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/server";
 import { checkAndConfirmFapshiOrder } from "@/lib/musicOrderPayment";
+import { retryMusicDeliveryIfDue } from "@/lib/music/delivery/hooks";
 import { NextResponse } from "next/server";
 
 // Mirrors /api/signup-requests/[id]/pay-status exactly, including this
@@ -9,6 +10,8 @@ import { NextResponse } from "next/server";
 // cached and every later poll replays that same frozen snapshot forever
 // instead of re-checking Fapshi.
 export const dynamic = "force-dynamic";
+// A confirmation here may also send the purchased MP3 by email (attachment download + upload).
+export const maxDuration = 60;
 
 // Public — same fan-facing pattern as the pay route this checks on. Never
 // trusts a claimed status from the client, always re-verifies with an
@@ -34,6 +37,7 @@ export async function GET(_request: Request, { params }: { params: { id: string 
   if (order.payment_status === "paid") {
     // Already resolved by an earlier check — report success again rather
     // than re-checking Fapshi or double-creating the earnings row.
+    await retryMusicDeliveryIfDue(order.id);
     return NextResponse.json({ status: "SUCCESSFUL" });
   }
 

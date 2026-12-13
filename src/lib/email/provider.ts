@@ -55,6 +55,17 @@ export interface SendEmailInput {
     resourceType?: string | null; // e.g. "order", "booking", "signup_request"
     resourceId?: string | null;
   };
+  // Optional file attachments (music delivery). Buffers are base64-encoded here,
+  // so callers never hand-roll the provider's wire format. Omitted by every
+  // pre-existing caller, for which nothing in the request body changes.
+  attachments?: { filename: string; content: Buffer }[];
+  // Overrides the derived Idempotency-Key below. A caller that can legitimately
+  // send the same (type, resource, recipient) more than once on purpose (a fan
+  // asking for a delivery to be re-sent) needs a key that changes with each
+  // intended send, or the provider would swallow the second one — and one that
+  // stays stable across retries of the SAME send, so a retry after a lost
+  // response is never delivered twice.
+  idempotencyKey?: string;
 }
 
 export interface SendEmailResult {
@@ -175,7 +186,7 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
   // customer, a notice to the business), which must never share a key or
   // the second one would be silently swallowed as "the same request".
   const idempotencyKey =
-    input.log?.resourceId != null ? `${input.log.emailType}:${input.log.resourceId}:${[...to].sort().join(",")}`.slice(0, 256) : null;
+    input.idempotencyKey ?? (input.log?.resourceId != null ? `${input.log.emailType}:${input.log.resourceId}:${[...to].sort().join(",")}`.slice(0, 256) : null);
 
   let result: SendEmailResult = { ok: false, error: "provider_request_failed" };
   // Limited, bounded retries (PHASE 7) — only for outcomes an immediate
@@ -212,6 +223,9 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
           // maintain.
           text: htmlToPlainText(input.html),
           ...(input.replyTo ? { reply_to: input.replyTo } : {}),
+          ...(input.attachments?.length
+            ? { attachments: input.attachments.map((a) => ({ filename: a.filename, content: a.content.toString("base64") })) }
+            : {}),
         }),
       });
 

@@ -63,7 +63,8 @@ export async function POST(request: Request, { params }: { params: { id: string 
 
     await admin.from("music_orders").update({ pending_fapshi_trans_id: result.transId }).eq("id", params.id);
 
-    return NextResponse.json({ transId: result.transId });
+    // The Fapshi transaction id stays server-side (it is stored on the order above); the browser only needs to know the charge started.
+    return NextResponse.json({ started: true }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (err: any) {
     // Logged server-side — the client only ever sees a generic error and
     // silently falls back to the declared/artist-confirms flow (see
