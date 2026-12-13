@@ -66,6 +66,8 @@ export default function MusicStorePage({ profile }: { profile: any }) {
   const [email, setEmail] = useState("");
   // Song checkout only (MusicSongCheckout): the Mobile Money number (falls back to the phone above when blank).
   const [payPhone, setPayPhone] = useState("");
+  // Song checkout only: the optional name printed on the appreciation certificate (empty = anonymous). Sent best-effort after the order exists; never part of the order request.
+  const [supporterName, setSupporterName] = useState("");
   // Mobile Money (a real, automatic Fapshi charge) is the only payment
   // method right now — no cash (there's no in-person handoff moment for a
   // digital/ticket purchase to make that meaningful), and no Card yet
@@ -233,6 +235,16 @@ export default function MusicStorePage({ profile }: { profile: any }) {
       }
       setOrderKey(typeof data.access_key === "string" ? data.access_key : null);
       setPlacedOrder({ id: data.id, order_number: data.order_number });
+
+      // Optional certificate name: a separate, fire-and-forget request (never awaited, errors ignored) so it can never delay or affect the order or the payment that starts below.
+      if (supporterName.trim() && cart.length === 1 && cart[0].itemType === "song" && typeof data.access_key === "string") {
+        void fetch(`/api/music/orders/${data.id}/supporter-name`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-order-key": data.access_key },
+          body: JSON.stringify({ name: supporterName }),
+          keepalive: true,
+        }).catch(() => {});
+      }
 
       // The only payment method right now is a real, automatically-
       // verified Fapshi Mobile Money charge — never needs the artist to
@@ -624,12 +636,14 @@ export default function MusicStorePage({ profile }: { profile: any }) {
           phone={phone}
           email={email}
           payPhone={payPhone}
+          supporterName={supporterName}
           medium={medium}
           onChange={(patch) => {
             if (patch.name !== undefined) setName(patch.name);
             if (patch.phone !== undefined) setPhone(patch.phone);
             if (patch.email !== undefined) setEmail(patch.email);
             if (patch.payPhone !== undefined) setPayPhone(patch.payPhone);
+            if (patch.supporterName !== undefined) setSupporterName(patch.supporterName);
           }}
           onMedium={setMedium}
           submitting={submitting}

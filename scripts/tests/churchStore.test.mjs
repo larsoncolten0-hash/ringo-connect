@@ -8,6 +8,7 @@ import { execFileSync } from "child_process";
 import { REPO, SRC, read, noComments, jiti, translations, walkDictionary, sourceProblems, component, html } from "./ministryUiHarness.mjs";
 import { MUSIC_DELIVERY_FILES } from "./musicDeliveryFiles.mjs"; // MP3 email delivery for music purchases: its exact files are exempt
 import { MUSIC_SHOP_FILES } from "./musicShopFiles.mjs"; // artist independent shop: its exact files are exempt
+import { MUSIC_CERTIFICATE_FILES } from "./musicCertificateFiles.mjs"; // appreciation certificate: its exact files are exempt
 
 let pass = 0, fail = 0;
 const check = (name, cond, detail = "") => { if (cond) pass++; else { fail++; console.log("  FAIL:", name, "|", String(detail).slice(0, 400)); } };
@@ -83,7 +84,7 @@ const PERM = jiti(path.join(SRC, "lib/church/permissions.ts"));
     const sh = (...a) => execFileSync("git", a, { cwd: REPO, encoding: "utf8" });
     changed = [...sh("diff", "--name-only").split("\n"), ...sh("ls-files", "--others", "--exclude-standard").split("\n")].map((s) => s.trim()).filter(Boolean);
   } catch { /* not a git checkout: the check below is skipped */ }
-  const commerce = changed.filter((f) => /(^|\/)(shop|shopAuth|productCheckout|product-checkout|checkout|payments?|fapshi|orders?|products?)([^a-z]|$)/i.test(f) && !/^scripts\/tests\//.test(f) && !/church/i.test(f) && !MUSIC_DELIVERY_FILES.has(f) && !MUSIC_SHOP_FILES.has(f));
+  const commerce = changed.filter((f) => /(^|\/)(shop|shopAuth|productCheckout|product-checkout|checkout|payments?|fapshi|orders?|products?)([^a-z]|$)/i.test(f) && !/^scripts\/tests\//.test(f) && !/church/i.test(f) && !MUSIC_DELIVERY_FILES.has(f) && !MUSIC_SHOP_FILES.has(f) && !MUSIC_CERTIFICATE_FILES.has(f));
   check("no existing shop, product, order, checkout or payment file is modified or added by this work", commerce.length === 0, commerce.join(", "));
 }
 

@@ -10,6 +10,7 @@ import assert from "assert";
 import { execSync } from "child_process";
 import { createRequire } from "module";
 import { createHash } from "crypto";
+import { MUSIC_CERTIFICATE_FILES } from "./musicCertificateFiles.mjs"; // the appreciation certificate (a later, separately approved change) edits one protected file on purpose: its exact files are judged by its own suite
 import { fileURLToPath } from "url";
 
 const require = createRequire(import.meta.url);
@@ -31,7 +32,7 @@ const test = async (name, fn) => { try { await fn(); passed++; } catch (e) { fai
 await test("protected Music payment / delivery / access / receipt / email files and migrations are not modified (compared with the starting revision)", () => {
   const tracked = git(`ls-tree -r --name-only ${BASE}`).split("\n").filter(Boolean);
   const protectedRe = /^(src\/lib\/music\/|src\/app\/api\/music\/|src\/app\/api\/customer\/music|src\/app\/api\/cron\/music|src\/lib\/musicOrderPayment|src\/lib\/musicReceipt|src\/lib\/email\/(sendMusicOrderReceipt|provider)|src\/app\/m\/\[username\]\/receipt\/|src\/components\/music\/(MusicSongCheckout|ReceiptPageView|ReceiptLocked|MusicReceiptView)\.tsx|supabase\/migrations\/.*music)/;
-  const files = tracked.filter((f) => protectedRe.test(f));
+  const files = tracked.filter((f) => protectedRe.test(f) && !MUSIC_CERTIFICATE_FILES.has(f));
   assert.ok(files.length >= 40, `expected the protected set to be found (${files.length})`);
   const changed = git(`status --short -uall -- ${files.map((f) => JSON.stringify(f)).join(" ")}`).split("\n").filter((l) => l.trim()); // uncommitted changes to them
   assert.deepEqual(changed, [], "no protected Music file is modified, added or deleted");
@@ -126,7 +127,7 @@ await test("all three migrations are marked NOT APPLIED / for owner approval and
     assert.match(m.split("\n")[0], /PROPOSED, NOT APPLIED\. FOR OWNER APPROVAL/); assert.match(m, /begin;/); assert.match(m, /commit;/);
   }
   const changedSql = [...git(`diff --name-only ${BASE} -- supabase`).split("\n"), ...git("ls-files --others --exclude-standard -- supabase").split("\n")].map((l) => l.trim()).filter(Boolean);
-  assert.deepEqual([...new Set(changedSql)].sort(), ["supabase/migrations/2027-01-19_music_shop_product_orders.sql", "supabase/migrations/2027-01-19b_music_shop_inventory.sql", "supabase/migrations/2027-01-19c_music_shop_name.sql", "supabase/support/2027-01-19_music_shop.verify.sql"]);
+  assert.deepEqual([...new Set(changedSql)].sort(), ["supabase/migrations/2027-01-19_music_shop_product_orders.sql", "supabase/migrations/2027-01-19b_music_shop_inventory.sql", "supabase/migrations/2027-01-19c_music_shop_name.sql", "supabase/migrations/2027-01-20_music_supporter_name.sql", "supabase/support/2027-01-19_music_shop.verify.sql", "supabase/support/2027-01-20_music_supporter_name.verify.sql"]);
 });
 
 // ------------------------------------------------------------------ 3. category access

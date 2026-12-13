@@ -224,14 +224,22 @@ export function buildDeliveryDeps(admin: Admin = createAdminClient()): DeliveryD
     },
 
     async send(input) {
+      // ADDITIVE: the Artist Appreciation Certificate(s) for this (already verified, already paid) order are added to this same email: extra attachments, one thank-you
+      // paragraph and a key suffix. Nothing the delivery built is changed, and ANY problem (including the module failing to load) leaves `input` exactly as it was.
+      let message = input;
+      try {
+        message = await (await import("@/lib/music/certificate/attach")).withMusicCertificates(admin, input);
+      } catch (err) {
+        console.error("music certificate unavailable; sending the delivery email without it:", (err as Error)?.message || err);
+      }
       return sendEmail({
-        to: input.to,
-        subject: input.subject,
-        html: input.html,
-        replyTo: input.replyTo,
-        attachments: input.attachments,
-        idempotencyKey: input.idempotencyKey,
-        log: { emailType: "music_delivery", resourceType: "music_order", resourceId: input.orderId },
+        to: message.to,
+        subject: message.subject,
+        html: message.html,
+        replyTo: message.replyTo,
+        attachments: message.attachments,
+        idempotencyKey: message.idempotencyKey,
+        log: { emailType: "music_delivery", resourceType: "music_order", resourceId: message.orderId },
       });
     },
 
