@@ -26,6 +26,7 @@ import { CHURCH_PHASE4_FILES } from "./churchPhase4Files.mjs"; // the church Pha
 import { PUBLIC_CATALOG_CACHE_FILES } from "./publicCatalogCacheFiles.mjs"; // the public plans / add-ons display cache: its exact files are exempt
 import { MUSIC_DELIVERY_FILES } from "./musicDeliveryFiles.mjs"; // MP3 email delivery for music purchases: its exact files are exempt
 import { SELF_HOSTED_FONT_FILES } from "./selfHostedFontsFiles.mjs"; // self-hosted fonts (next/font/local): its exact files are exempt
+import { MUSIC_SONG_CHECKOUT_FILES } from "./musicSongCheckoutFiles.mjs"; // song checkout (shop-style layout): its exact files are exempt
 
 const require = createRequire(import.meta.url);
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
@@ -118,7 +119,7 @@ test("EN / FR: the label and both options exist, are translated, and the editor 
 });
 test("scope: every changed file is on this phase's list, nothing sensitive is on it, and no foreign currency crept in", () => {
   const changed = [...git(["diff", "--name-only", "HEAD"]), ...git(["ls-files", "--others", "--exclude-standard"])];
-  assert.deepEqual(changed.filter((f) => !PHASE25_FILES.has(f) && !PHASE26_FILES.has(f) && !PHASE27_FILES.has(f) && !PHASE28_FILES.has(f) && !PHASE29_FILES.has(f) && !PHASE30_FILES.has(f) && !PHASE32_FILES.has(f) && !PHASE33_FILES.has(f) && !PHASE34_FILES.has(f) && !PHASE36_FILES.has(f) && !PHASE37_FILES.has(f) && !PHASE31_FILES.has(f) && !CHURCH_SERVICE_SCHEDULE_FILES.has(f) && !CUSTOMER_CONSENT_FILES.has(f) && !CUSTOMER_RETENTION_FILES.has(f) && !CHURCH_PHASE4_FILES.has(f) && !PUBLIC_CATALOG_CACHE_FILES.has(f) && !MUSIC_DELIVERY_FILES.has(f) && !SELF_HOSTED_FONT_FILES.has(f)), [], "only the registered files changed (this phase, the performance project, the product-completeness phase, the Inbox push phase, the sales bot phase or the Inbox media phase that sit on top of it)");
+  assert.deepEqual(changed.filter((f) => !PHASE25_FILES.has(f) && !PHASE26_FILES.has(f) && !PHASE27_FILES.has(f) && !PHASE28_FILES.has(f) && !PHASE29_FILES.has(f) && !PHASE30_FILES.has(f) && !PHASE32_FILES.has(f) && !PHASE33_FILES.has(f) && !PHASE34_FILES.has(f) && !PHASE36_FILES.has(f) && !PHASE37_FILES.has(f) && !PHASE31_FILES.has(f) && !CHURCH_SERVICE_SCHEDULE_FILES.has(f) && !CUSTOMER_CONSENT_FILES.has(f) && !CUSTOMER_RETENTION_FILES.has(f) && !CHURCH_PHASE4_FILES.has(f) && !PUBLIC_CATALOG_CACHE_FILES.has(f) && !MUSIC_DELIVERY_FILES.has(f) && !SELF_HOSTED_FONT_FILES.has(f) && !MUSIC_SONG_CHECKOUT_FILES.has(f)), [], "only the registered files changed (this phase, the performance project, the product-completeness phase, the Inbox push phase, the sales bot phase or the Inbox media phase that sit on top of it)");
   assert.deepEqual([...PHASE25_FILES].filter((f) => /payment|fapshi|stripe|webhook|\/auth|whatsapp|track|pixel|useTrackPlayback|previewLimit|middleware|\/api\//i.test(f)), []);
   for (const f of changed.filter((x) => /\.(tsx?|mjs|sql)$/.test(x) && !x.startsWith("scripts/tests/") && fs.existsSync(path.join(REPO, x)))) {
     assert.ok(!/GH₵|GHS/.test(fs.readFileSync(path.join(REPO, f), "utf8")), "foreign currency in " + f);

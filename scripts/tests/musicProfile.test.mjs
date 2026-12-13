@@ -18,6 +18,7 @@ import { isPhase2File } from "./phase2Files.mjs";
 import { isPhase16ProtectedFile } from "./phase16Files.mjs"; // security remediation: the exact files (billing webhook / upgrade stub, package files, next-env.d.ts) it changes on purpose
 import { legacyTranslationsSource } from "./i18nSource.mjs"; // the dictionaries are two modules now; this rebuilds the old single-file text byte for byte
 import { MUSIC_DELIVERY_FILES } from "./musicDeliveryFiles.mjs"; // MP3 email delivery: its exact files (three music-order routes) are exempt from the "API untouched" checks
+import { MUSIC_SONG_CHECKOUT_STORE_LINES } from "./musicSongCheckoutFiles.mjs"; // song checkout: the exact MusicStorePage lines it changes
 import { PUBLIC_CATALOG_CACHE_FILES } from "./publicCatalogCacheFiles.mjs"; // the public plans / add-ons cache: its three admin save routes are exempt likewise
 
 const require = createRequire(import.meta.url);
@@ -334,7 +335,7 @@ await test("a protected track is still sold only through its detail page and a p
           "-headers: download ? { \"x-download\": \"1\" } : undefined,",
           "+headers: { ...(download ? { \"x-download\": \"1\" } : {}), ...(orderKey ? { \"x-order-key\": orderKey } : {}) },"
     ];
-    if (f.endsWith("MusicStorePage.tsx") && MUSIC_DELIVERY_FILES.has(f) && rest.length) assert.deepEqual(rest.map((l) => l[0] + l.slice(1).trim()).sort(), [...MUSIC_DELIVERY_STORE_LINES].sort(), `${f}: only image tags and the exact checkout-email lines changed`);
+    if (f.endsWith("MusicStorePage.tsx") && MUSIC_DELIVERY_FILES.has(f) && rest.length) assert.deepEqual(rest.map((l) => l[0] + l.slice(1).trim()).sort(), [...(rest.some((l) => /MusicSongCheckout|songCheckout/.test(l)) ? MUSIC_SONG_CHECKOUT_STORE_LINES.concat(rest.some((l) => /orderKey/.test(l)) ? MUSIC_DELIVERY_STORE_LINES : []) : MUSIC_DELIVERY_STORE_LINES)].sort(), `${f}: only image tags and the exact checkout-email lines changed`);
     else assert.equal(rest.length, 0, `${f}: only image tags changed (the storefront, purchase and playback code is untouched)`);
   }
 });

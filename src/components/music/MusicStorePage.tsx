@@ -14,6 +14,8 @@ import { useTrackPlayback } from "./useTrackPlayback";
 import PublicLanguageSelector from "@/components/PublicLanguageSelector";
 import PoweredByRingo from "@/components/PoweredByRingo";
 import OptImg from "@/components/ui/OptImg";
+import MusicSongCheckout from "./MusicSongCheckout";
+import { MAX_QUANTITY } from "@/lib/productCheckout/constants";
 
 type ItemType = "song" | "release" | "merch" | "ticket" | "support";
 type CartLine = {
@@ -61,6 +63,8 @@ export default function MusicStorePage({ profile }: { profile: any }) {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
+  // Song checkout only (MusicSongCheckout): the Mobile Money number (falls back to the phone above when blank).
+  const [payPhone, setPayPhone] = useState("");
   // Mobile Money (a real, automatic Fapshi charge) is the only payment
   // method right now — no cash (there's no in-person handoff moment for a
   // digital/ticket purchase to make that meaningful), and no Card yet
@@ -145,7 +149,9 @@ export default function MusicStorePage({ profile }: { profile: any }) {
     }
     if (line) {
       setCart((prev) => [...prev, line as CartLine]);
-      setShowCart(true);
+      // "Buy Now" on a song goes straight to its checkout; everything else still opens the cart first, as before.
+      if (line.itemType === "song" && currency === "XAF") setStep("checkout");
+      else setShowCart(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -205,13 +211,17 @@ export default function MusicStorePage({ profile }: { profile: any }) {
           customer_email: email.trim(),
           locale,
           payment_method: paymentMethod,
-          items: cart.map((l) => ({
-            item_type: l.itemType,
-            id: l.id,
-            ticket_type_id: l.ticketTypeId,
-            quantity: l.quantity,
-            amount: l.itemType === "support" ? l.price : undefined,
-          })),
+          // The server always sells a song as one copy per line, so N copies are N song lines: it prices each from the catalogue
+          // (so the charged total is N x price, never client-supplied) and the email delivery already de-duplicates a repeated track.
+          items: cart.flatMap((l) =>
+            Array.from({ length: l.itemType === "song" ? l.quantity : 1 }, () => ({
+              item_type: l.itemType,
+              id: l.id,
+              ticket_type_id: l.ticketTypeId,
+              quantity: l.itemType === "song" ? 1 : l.quantity,
+              amount: l.itemType === "support" ? l.price : undefined,
+            }))
+          ),
         }),
       });
       const data = await res.json();
@@ -244,7 +254,7 @@ export default function MusicStorePage({ profile }: { profile: any }) {
       const res = await fetch(`/api/music/orders/${orderId}/pay`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: phone.trim(), medium }),
+        body: JSON.stringify({ phone: (payPhone.trim() || phone.trim()), medium }),
       });
       const data = await res.json();
       if (data.code === "demo_checkout_disabled") {
@@ -351,6 +361,9 @@ export default function MusicStorePage({ profile }: { profile: any }) {
   // ever arrive either.
   const autoConfirmPending = !!orderDetail?.payment_pending && orderDetail?.payment_status !== "paid" && !mmTerminalFailure;
 
+  // A single song in the cart gets the shop-style checkout (MusicSongCheckout), which brings its own header.
+  const songCheckout = paymentAvailable && cart.length === 1 && cart[0].itemType === "song";
+
   if (step === "confirmation" && placedOrder) {
     return (
       <div className="min-h-screen bg-white flex flex-col items-center px-4 py-10" style={{ color: "#14202B" }}>
@@ -410,6 +423,7 @@ export default function MusicStorePage({ profile }: { profile: any }) {
 
   return (
     <div className="min-h-screen bg-white pb-28" style={{ color: "#14202B" }}>
+      {!(step === "checkout" && songCheckout) && (
       <div className="sticky top-0 z-20 bg-white border-b flex items-center gap-3 px-4 py-3" style={{ borderColor: "#E5E7EB" }}>
         <Link href={`/${profile.username}`} className="shrink-0">
           <ArrowLeft size={19} />
@@ -425,6 +439,7 @@ export default function MusicStorePage({ profile }: { profile: any }) {
           </button>
         )}
       </div>
+      )}
 
       {step === "store" && (
         <div className="max-w-md mx-auto px-4 py-5 flex flex-col gap-8">
@@ -591,7 +606,33 @@ export default function MusicStorePage({ profile }: { profile: any }) {
         </div>
       )}
 
-      {step === "checkout" && (
+      {step === "checkout" && songCheckout && (
+        <MusicSongCheckout
+          song={{ name: cart[0].name, artist: profile.name || profile.username || "", image: cart[0].coverUrl || null, unitPrice: cart[0].price }}
+          currency={currency}
+          quantity={cart[0].quantity}
+          onQuantity={(q) => setCart((prev) => (prev.length === 1 ? [{ ...prev[0], quantity: Math.max(1, Math.min(MAX_QUANTITY, q)) }] : prev))}
+          name={name}
+          phone={phone}
+          email={email}
+          payPhone={payPhone}
+          medium={medium}
+          onChange={(patch) => {
+            if (patch.name !== undefined) setName(patch.name);
+            if (patch.phone !== undefined) setPhone(patch.phone);
+            if (patch.email !== undefined) setEmail(patch.email);
+            if (patch.payPhone !== undefined) setPayPhone(patch.payPhone);
+          }}
+          onMedium={setMedium}
+          submitting={submitting}
+          error={error}
+          onSubmit={placeOrder}
+          onBack={() => setStep("store")}
+          accent={accent}
+        />
+      )}
+
+      {step === "checkout" && !songCheckout && (
         <div className="max-w-md mx-auto px-4 py-5 flex flex-col gap-4">
           <button onClick={() => setStep("store")} className="flex items-center gap-1.5 text-sm" style={{ opacity: 0.7 }}>
             <ArrowLeft size={15} /> {t.restaurant.backToMenu}
