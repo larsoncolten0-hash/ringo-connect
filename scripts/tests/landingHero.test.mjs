@@ -119,7 +119,25 @@ await test("unchanged: SEO metadata, the root layout and its fonts, the funnels 
   assert.deepEqual(touched(/^src\/app\/(page|layout)\.tsx$/), []);
   assert.deepEqual(touched(/^public\//), []);
   assert.equal(git("diff --stat b33b1f4~1 b33b1f4 -- src/app/page.tsx src/app/layout.tsx src/lib/brandingDefaults.ts").trim(), "");
-  assert.ok(raw("src/app/layout.tsx").includes("Space_Grotesk") && raw("src/app/layout.tsx").includes("Inter"), "the root layout keeps its fonts");
+  // The display face (Space Grotesk) is self-hosted now (src/assets/fonts) so a production build never depends on Google Fonts answering; everything the
+  // layout exposes is unchanged: the same two CSS variables, the same two display faces (500 and 700), and Inter for the body.
+  const layoutSrc = strip(raw("src/app/layout.tsx"));
+  assert.ok(!/next\/font\/google/.test(layoutSrc), "no build-time Google font import remains");
+  assert.match(layoutSrc, /import localFont from "next\/font\/local";/);
+  assert.match(layoutSrc, /variable: "--font-display"/);
+  // Inter (body): seven self-hosted slices chained into the one --font-body stack (Latin first, its fallback face last); only Latin is preloaded.
+  for (const s of ["latin", "latin-ext", "vietnamese", "greek", "greek-ext", "cyrillic", "cyrillic-ext"]) {
+    assert.match(layoutSrc, new RegExp(`path: "\.\./assets/fonts/inter/Inter-${s}\.woff2", weight: "100 900", style: "normal"`), `Inter ${s}`);
+    assert.ok(fs.existsSync(path.join(REPO, `src/assets/fonts/inter/Inter-${s}.woff2`)), `Inter ${s} file`);
+  }
+  assert.equal((layoutSrc.match(/preload: false/g) || []).length, 6, "only the Latin slice is preloaded");
+  assert.match(layoutSrc, /"--font-body": bodyFontStack/);
+  assert.match(layoutSrc, /bodyLatinFamily,[\s\S]*bodyFallbackFamily,\s*\]\.join/, "Latin family first, fallback face last");
+  assert.ok(fs.existsSync(path.join(REPO, "src/assets/fonts/inter/OFL.txt")), "Inter licence is in the repository");
+  for (const w of ["500", "700"]) assert.match(layoutSrc, new RegExp(`path: "\.\./assets/fonts/space-grotesk/SpaceGrotesk-wght\.woff2", weight: "${w}", style: "normal"`), `Space Grotesk ${w}`);
+  assert.equal((layoutSrc.match(/weight: "(500|700)"/g) || []).length, 2, "exactly the two display faces, 500 and 700");
+  assert.ok(!/Space_Grotesk/.test(layoutSrc), "no Google-hosted Space Grotesk import remains");
+  assert.ok(fs.existsSync(path.join(REPO, "src/assets/fonts/space-grotesk/SpaceGrotesk-wght.woff2")) && fs.existsSync(path.join(REPO, "src/assets/fonts/space-grotesk/OFL.txt")), "the font file and its licence are in the repository");
   assert.ok(!raw("src/app/layout.tsx").includes("Bricolage"), "the new font is not loaded site-wide");
 });
 await test("the hero no longer mounts the old phone showcase or gradient mesh (the showcase now lives in the industries section)", () => {
@@ -138,10 +156,14 @@ await test("hero uses the foundation and nothing off-system: no hex, no indigo, 
 });
 await test("hero typography: Bricolage Grotesque via next/font on the landing only, weights 600/700, Inter body untouched; no Fraunces, no Manrope", () => {
   const font = strip(raw("src/components/landing/heroFont.ts"));
-  assert.match(font, /import \{ Bricolage_Grotesque \} from "next\/font\/google";/);
+  // Self-hosted (src/assets/fonts): same family, same variable, same two faces as the Google declaration it replaces.
+  assert.match(font, /import localFont from "next\/font\/local";/);
+  assert.ok(!/next\/font\/google|Bricolage_Grotesque/.test(font), "no Google-hosted import remains");
   assert.match(font, /variable: "--font-hero-display"/);
-  assert.match(font, /weight: \["600", "700"\]/);
+  for (const w of ["600", "700"]) assert.match(font, new RegExp(`path: "\.\./\.\./assets/fonts/bricolage-grotesque/BricolageGrotesque-wght-opsz14\.woff2", weight: "${w}", style: "normal"`), `Bricolage ${w}`);
+  assert.equal((font.match(/weight: "/g) || []).length, 2, "exactly weights 600 and 700 (800 wrapped the French headline to a fourth line)");
   assert.match(font, /display: "swap"/);
+  assert.ok(fs.existsSync(path.join(REPO, "src/assets/fonts/bricolage-grotesque/BricolageGrotesque-wght-opsz14.woff2")) && fs.existsSync(path.join(REPO, "src/assets/fonts/bricolage-grotesque/OFL.txt")), "the font file and its licence are in the repository");
   assert.ok(!/Fraunces|Manrope/.test(font + heroCode));
   assert.match(view, /min-h-screen bg-ringo-bg text-ringo-text overflow-x-hidden \$\{heroDisplay\.variable\}/, "the font variable is set on the landing root, so every section can use the display face");
   assert.match(heroCode, /fontFamily: "var\(--font-hero-display\), var\(--font-display\), sans-serif"/, "falls back to the site display face");

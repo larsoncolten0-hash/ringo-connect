@@ -24,6 +24,7 @@ import { CUSTOMER_RETENTION_FILES } from "./customerRetentionFiles.mjs"; // the 
 import { CHURCH_PHASE4_FILES } from "./churchPhase4Files.mjs"; // the church Phase 4 work likewise
 import { PUBLIC_CATALOG_CACHE_FILES } from "./publicCatalogCacheFiles.mjs"; // the public plans / add-ons display cache likewise
 import { MUSIC_DELIVERY_FILES } from "./musicDeliveryFiles.mjs"; // MP3 email delivery for music purchases: its exact files are exempt
+import { SELF_HOSTED_FONT_FILES } from "./selfHostedFontsFiles.mjs"; // self-hosted fonts (next/font/local): its exact files are exempt
 
 const require = createRequire(import.meta.url);
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
@@ -356,7 +357,7 @@ await test("mobile: the connection to the storage host (where every picture come
 // =============================================================================== scope
 await test("scope: authentication, payments, Fapshi, Stripe, RLS, inventory, orders, payouts, commissions and the 10-second preview are not touched", () => {
   const changed = [...git(["diff", "--name-only", "HEAD"]), ...git(["ls-files", "--others", "--exclude-standard"])].filter((f) => !f.startsWith("scripts/tests/_"));
-  assert.deepEqual(changed.filter((f) => !PHASE26_FILES.has(f) && !PHASE27_FILES.has(f) && !PHASE28_FILES.has(f) && !PHASE29_FILES.has(f) && !PHASE30_FILES.has(f) && !PHASE32_FILES.has(f) && !PHASE33_FILES.has(f) && !PHASE34_FILES.has(f) && !PHASE36_FILES.has(f) && !PHASE37_FILES.has(f) && !PHASE31_FILES.has(f) && !CHURCH_SERVICE_SCHEDULE_FILES.has(f) && !CUSTOMER_CONSENT_FILES.has(f) && !CUSTOMER_RETENTION_FILES.has(f) && !CHURCH_PHASE4_FILES.has(f) && !PUBLIC_CATALOG_CACHE_FILES.has(f) && !MUSIC_DELIVERY_FILES.has(f)), [], "only the registered files changed");
+  assert.deepEqual(changed.filter((f) => !PHASE26_FILES.has(f) && !PHASE27_FILES.has(f) && !PHASE28_FILES.has(f) && !PHASE29_FILES.has(f) && !PHASE30_FILES.has(f) && !PHASE32_FILES.has(f) && !PHASE33_FILES.has(f) && !PHASE34_FILES.has(f) && !PHASE36_FILES.has(f) && !PHASE37_FILES.has(f) && !PHASE31_FILES.has(f) && !CHURCH_SERVICE_SCHEDULE_FILES.has(f) && !CUSTOMER_CONSENT_FILES.has(f) && !CUSTOMER_RETENTION_FILES.has(f) && !CHURCH_PHASE4_FILES.has(f) && !PUBLIC_CATALOG_CACHE_FILES.has(f) && !MUSIC_DELIVERY_FILES.has(f) && !SELF_HOSTED_FONT_FILES.has(f)), [], "only the registered files changed");
   // Files whose NAME looks sensitive but whose change is a read-only performance edit, listed one by one (never by pattern): the public item checkout PAGE's profile read (the checkout flow itself,
   // the payment calls and the order logic are not in it), the shop page, the supabase proposal files and the admin branding save's cache refresh.
   const ALLOWED = new Set([
@@ -437,7 +438,7 @@ await test("scope: authentication, payments, Fapshi, Stripe, RLS, inventory, ord
     "supabase/support/2027-01-18_customer_retention.verify.sql",
   ]);
   const forbidden = /(^|\/)(middleware|fapshi|stripe|webhook|payout|commission|inventory|checkout|orders?|billing|protection|useTrackPlayback|previewLimit)|\/api\/|^supabase\//i;
-  assert.deepEqual(changed.filter((f) => forbidden.test(f) && !ALLOWED.has(f) && !MUSIC_DELIVERY_FILES.has(f) && !/phase2[0-9]Files|\.test\.mjs$/.test(f)), [], "no sensitive file is among the changed ones");
+  assert.deepEqual(changed.filter((f) => forbidden.test(f) && !ALLOWED.has(f) && !MUSIC_DELIVERY_FILES.has(f) && !SELF_HOSTED_FONT_FILES.has(f) && !/phase2[0-9]Files|\.test\.mjs$/.test(f)), [], "no sensitive file is among the changed ones");
   for (const f of changed.filter((x) => /\.(tsx?|mjs|sql)$/.test(x) && !x.startsWith("scripts/tests/") && !x.startsWith("scripts/smartcards/") && !x.startsWith("supabase/support/tests/") /* command-line tools that report to the console by design */ && fs.existsSync(path.join(REPO, x)))) {
     assert.ok(!/GH₵|GHS|console\.log\(|debugger/.test(fs.readFileSync(path.join(REPO, f), "utf8")), `debug code or a foreign currency in ${f}`);
   }
