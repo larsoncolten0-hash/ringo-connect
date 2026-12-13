@@ -23,7 +23,6 @@ export type CertificateFacts = {
   songId: string;
   songTitle: string;
   artistName: string;
-  coverUrl: string | null;
   copies: number; // the buyer's verified cumulative copies of THIS song (all paid orders): what the level is based on, and what the certificate shows
   copiesThisOrder: number; // just this order, for reference
   tier: SupporterTier;
@@ -119,7 +118,7 @@ export async function loadCertificateFacts(db: Db, orderId: string): Promise<Cer
   }
   if (thisOrder.size === 0) return [];
 
-  const { data: tracks, error: tracksError } = await db.from("tracks").select("id, title, cover_image_url, profile_id").in("id", [...thisOrder.keys()]);
+  const { data: tracks, error: tracksError } = await db.from("tracks").select("id, title, profile_id").in("id", [...thisOrder.keys()]);
   if (tracksError || !tracks) return [];
 
   // only this artist's own songs get a certificate (the same entitlement rule the MP3 delivery uses)
@@ -145,7 +144,7 @@ export async function loadCertificateFacts(db: Db, orderId: string): Promise<Cer
     const copies = Math.max(agg.copies, cumulative?.get(t.id) ?? 0);
     const tier = supporterTier(copies);
     if (!tier) continue;
-    facts.push({ orderId, songId: t.id, songTitle: String(t.title), artistName, coverUrl: t.cover_image_url ? String(t.cover_image_url) : null, copies, copiesThisOrder: agg.copies, tier, supporterName });
+    facts.push({ orderId, songId: t.id, songTitle: String(t.title), artistName, copies, copiesThisOrder: agg.copies, tier, supporterName });
   }
   // a stable order, so a retry builds the identical set of attachments
   const first = (id: string) => thisOrder.get(id)?.first ?? "";

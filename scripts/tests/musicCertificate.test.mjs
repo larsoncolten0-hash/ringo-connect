@@ -1,3 +1,4 @@
+import { existsSync } from "fs";
 // Artist Appreciation Certificate: after the existing, server-verified music payment, the delivery email also carries a personalised PNG certificate per purchased song.
 // This suite proves (1) the ranking and name rules, (2) the certificate content and PNG (really rendered here), (3) that it can only ever be ADDED to the existing delivery email:
 // paid orders only, MP3s / secure links / subject untouched, any certificate failure leaves the email byte-identical to what it was, retries are deterministic, (4) the name endpoint,
@@ -27,7 +28,6 @@ const L = makeLoader();
 const RANK = L.load("lib/music/certificate/ranking.ts");
 const NAME = L.load("lib/music/certificate/name.ts");
 const FACTS = L.load("lib/music/certificate/facts.ts");
-const ART = L.load("lib/music/certificate/artwork.ts");
 const RENDER = L.load("lib/music/certificate/render.tsx");
 const ATTACH = L.load("lib/music/certificate/attach.ts");
 const T = L.load("lib/i18n/translations.ts").translations;
@@ -97,9 +97,9 @@ const seed = (over = {}) => ({
     { id: "e1", order_id: "22222222-2222-4222-8222-222222222222", item_type: "song", track_id: "t1", quantity: 9, created_at: "2027-01-20T10:00:00Z" },
   ],
   tracks: over.tracks ?? [
-    { id: "t1", title: "Midnight Drive", cover_image_url: "https://proj.supabase.co/storage/v1/object/public/uploads/c1.jpg", profile_id: "p1" },
-    { id: "t2", title: "Sunrise", cover_image_url: null, profile_id: "p1" },
-    { id: "t9", title: "Someone Else's", cover_image_url: null, profile_id: "other" },
+    { id: "t1", title: "Midnight Drive", profile_id: "p1" },
+    { id: "t2", title: "Sunrise", profile_id: "p1" },
+    { id: "t9", title: "Someone Else's", profile_id: "other" },
   ],
 });
 await test("facts: a paid order gives one entry per DISTINCT song with that song's own verified copies and tier (songs are never added together)", async () => {
@@ -107,7 +107,6 @@ await test("facts: a paid order gives one entry per DISTINCT song with that song
   const f = await FACTS.loadCertificateFacts(db.client, ORDER);
   assert.deepEqual(f.map((x) => [x.songTitle, x.copies, x.tier]), [["Midnight Drive", 3, "vip"], ["Sunrise", 1, "supporter"]], "3 + 1 copies are NOT combined into 4");
   assert.ok(f.every((x) => x.artistName === "Aya Nova" && x.supporterName === "Ngozi Adebayo" && x.orderId === ORDER));
-  assert.equal(f[0].coverUrl.startsWith("https://proj.supabase.co/"), true);
   assert.ok(db.calls.every((c) => c.mode === "select"), "read-only");
 });
 await test("facts: pending / unpaid / failed / unverified / unknown payment status -> NO certificate", async () => {
@@ -130,7 +129,7 @@ await test("facts: before the supporter_name migration is applied the certificat
   const f = await FACTS.loadCertificateFacts(db.client, ORDER);
   assert.equal(f.length, 2); assert.ok(f.every((x) => x.supporterName === null));
   const many = Array.from({ length: 9 }, (_, i) => ({ id: `s${i}`, order_id: ORDER, item_type: "song", track_id: `m${i}`, quantity: 1, created_at: `2027-01-20T10:00:0${i}Z` }));
-  const tracks = many.map((m, i) => ({ id: m.track_id, title: `Song ${i}`, cover_image_url: null, profile_id: "p1" }));
+  const tracks = many.map((m, i) => ({ id: m.track_id, title: `Song ${i}`, profile_id: "p1" }));
   const capped = await FACTS.loadCertificateFacts(makeDb(seed({ items: many, tracks })).client, ORDER);
   assert.equal(capped.length, FACTS.MAX_CERTIFICATES_PER_ORDER);
   assert.deepEqual(capped.map((x) => x.songTitle), ["Song 0", "Song 1", "Song 2", "Song 3", "Song 4", "Song 5"]);
@@ -141,9 +140,9 @@ const BUYER = "buyer@example.com";
 const orderRow = (id, over = {}) => ({ id, profile_id: "p1", payment_status: "paid", status: "completed", customer_email: BUYER, supporter_name: null, profiles: { name: "Aya Nova", username: "aya" }, ...over });
 const songRows = (orderId, track, n) => Array.from({ length: n }, (_, i) => ({ id: `${orderId}-${track}-${i}`, order_id: orderId, item_type: "song", track_id: track, quantity: 1, created_at: "2027-01-20T10:00:00Z" }));
 const TRACKS = [
-  { id: "t1", title: "Midnight Drive", cover_image_url: null, profile_id: "p1" },
-  { id: "t2", title: "Sunrise", cover_image_url: null, profile_id: "p1" },
-  { id: "tx", title: "Other Artist Song", cover_image_url: null, profile_id: "p2" },
+  { id: "t1", title: "Midnight Drive", profile_id: "p1" },
+  { id: "t2", title: "Sunrise", profile_id: "p1" },
+  { id: "tx", title: "Other Artist Song", profile_id: "p2" },
 ];
 const O = (n) => `00000000-0000-4000-8000-00000000000${n}`;
 const cumDb = (orders, items, hooks) => makeDb({ music_orders: orders, music_order_items: items, tracks: TRACKS }, hooks);
@@ -223,80 +222,58 @@ await test("facts: a supporter name that is unusable or over-long is not drawn (
   for (const stored of ["", "   ", "x".repeat(60), "​"]) assert.equal((await FACTS.loadCertificateFacts(makeDb(seed({ order: { supporter_name: stored } })).client, ORDER))[0].supporterName, null);
 });
 
-// ------------------------------------------------------------------ 5. artwork: only this project's own storage, https, bounded, re-encoded
-await test("artwork: only https cover URLs on this project's storage host are fetched; everything else is refused before any request", async () => {
-  const hosts = ART.allowedArtworkHosts({ NEXT_PUBLIC_SUPABASE_URL: "https://proj.supabase.co" });
-  assert.deepEqual(hosts, ["proj.supabase.co"]);
-  for (const ok of ["https://proj.supabase.co/storage/v1/object/public/uploads/a.jpg"]) assert.equal(ART.isFetchableArtworkUrl(ok, hosts), true);
-  for (const bad of ["http://proj.supabase.co/a.jpg", "https://evil.example/a.jpg", "https://169.254.169.254/latest/meta-data", "https://proj.supabase.co.evil.example/a.jpg", "https://user:pw@proj.supabase.co/a.jpg", "https://proj.supabase.co:8443/a.jpg", "file:///etc/passwd", "javascript:alert(1)", "", null, undefined, "not a url"]) assert.equal(ART.isFetchableArtworkUrl(bad, hosts), false, String(bad));
-  let called = 0;
-  assert.equal(await ART.fetchArtworkDataUrl("https://evil.example/a.jpg", { hosts, fetchImpl: async () => { called++; throw new Error("must not be called"); } }), null);
-  assert.equal(called, 0);
-  assert.deepEqual(ART.allowedArtworkHosts({}), [], "no configured host = no artwork (safe default)");
-});
-await test("artwork: a real image is decoded and re-encoded to a 720px JPEG data URL; non-images, oversize, errors and redirects give null", async () => {
-  const hosts = ["proj.supabase.co"], url = "https://proj.supabase.co/a.png";
-  const src = await sharp({ create: { width: 300, height: 200, channels: 3, background: "#3344aa" } }).png().toBuffer();
-  const mk = (over = {}) => async (u, init) => ({ ok: true, headers: { get: (n) => ({ "content-type": "image/png", ...over.headers }[n.toLowerCase()] ?? null) }, arrayBuffer: async () => over.body ?? src.buffer.slice(src.byteOffset, src.byteOffset + src.byteLength), __init: init });
-  let seen; const spy = async (u, init) => { seen = init; return mk()(u, init); };
-  const out = await ART.fetchArtworkDataUrl(url, { hosts, fetchImpl: spy });
-  assert.match(out, /^data:image\/jpeg;base64,/); assert.equal(seen.redirect, "error", "redirects are refused");
-  const meta = await sharp(Buffer.from(out.split(",")[1], "base64")).metadata();
-  assert.deepEqual([meta.width, meta.height, meta.format], [ART.ARTWORK_SIZE, ART.ARTWORK_SIZE, "jpeg"]);
-  assert.equal(await ART.fetchArtworkDataUrl(url, { hosts, fetchImpl: mk({ headers: { "content-type": "text/html" } }) }), null);
-  assert.equal(await ART.fetchArtworkDataUrl(url, { hosts, fetchImpl: mk({ body: Buffer.from("<html>not an image</html>").buffer }) }), null);
-  assert.equal(await ART.fetchArtworkDataUrl(url, { hosts, fetchImpl: mk({ headers: { "content-length": String(ART.ARTWORK_MAX_BYTES + 1) } }) }), null);
-  assert.equal(await ART.fetchArtworkDataUrl(url, { hosts, fetchImpl: async () => { throw new Error("network"); } }), null);
-  assert.equal(await ART.fetchArtworkDataUrl(url, { hosts, fetchImpl: async () => ({ ok: false, headers: { get: () => null }, arrayBuffer: async () => new ArrayBuffer(0) }) }), null);
-  assert.equal(await ART.fetchArtworkDataUrl(url, { hosts, timeoutMs: 20, fetchImpl: (u, init) => new Promise((_, rej) => init.signal.addEventListener("abort", () => rej(new Error("aborted")))) }), null, "a slow server is abandoned");
+// ------------------------------------------------------------------ 5. no artwork: the certificate never shows or downloads a cover
+await test("no artwork: the facts carry no cover URL, the cover column is never read, and the artwork module is gone", async () => {
+  const db = makeDb(seed());
+  const f = await FACTS.loadCertificateFacts(db.client, ORDER);
+  assert.ok(f.length > 0 && f.every((x) => !("coverUrl" in x)), "no cover URL in the facts");
+  assert.ok(db.calls.every((c) => !/cover/.test(c.columns || "")), "the cover column is never even read");
+  assert.equal(existsSync(new URL("../../src/lib/music/certificate/artwork.ts", import.meta.url)), false);
 });
 
 // ------------------------------------------------------------------ 6. the certificate itself
-const base = { locale: "en", artistName: "Aya Nova", songTitle: "Midnight Drive", copies: 3, tier: "vip", supporterName: "Ngozi Adebayo", artworkDataUrl: null };
-const jpeg = "data:image/jpeg;base64," + (await sharp({ create: { width: 720, height: 720, channels: 3, background: "#a33" } }).jpeg().toBuffer()).toString("base64");
-await test("content: artist, song, verified copies, category and supporter name are exactly what is drawn (EN and FR); nothing private is an input", () => {
+const base = { locale: "en", artistName: "Aya Nova", songTitle: "Midnight Drive", copies: 3, tier: "vip", supporterName: "Ngozi Adebayo" };
+await test("content: the approved wording, hierarchy, artist, song, verified copies, category and supporter name are exactly what is drawn (EN and FR); nothing private is an input", () => {
   const m = RENDER.certificateModel(base);
   assert.deepEqual([m.artist, m.song, m.copies, m.status, m.supporterName, m.level], ["Aya Nova", "Midnight Drive", "3", "VIP SUPPORTER", "Ngozi Adebayo", 2]);
-  assert.equal(m.brand, "RINGO CONNECT"); assert.equal(m.thankYou, "THANK YOU!"); assert.equal(m.thanksFor, "Thank you for purchasing a song from Aya Nova.");
-  assert.equal(m.supportLine, "Your support helps keep music alive."); assert.equal(m.details, "PURCHASE DETAILS"); assert.equal(m.songLabel, "Song"); assert.equal(m.copiesLabel, "Copies Purchased");
+  assert.deepEqual([m.brand, m.heading, m.presentedBy, m.presentedTo], ["RINGO CONNECT", "CERTIFICATE OF APPRECIATION", "Presented by", "This certificate is proudly presented to"]);
+  assert.equal(m.recipient, "Ngozi Adebayo"); assert.equal(m.recipientIsName, true);
+  assert.equal(m.messageOne, "In recognition of your purchase of this artist's music and your contribution to their creative journey.");
+  assert.equal(m.messageTwo, "Your support encourages independent artists to continue creating, sharing their talent and bringing music to life.");
+  assert.deepEqual([m.thankYou, m.supportLine, m.songLabel, m.copiesLabel], ["THANK YOU!", "Your support helps keep music alive.", "Song Title", "Copies Purchased"]);
+  assert.equal(m.footer, "RINGO CONNECT  \u00b7  ringoconnectltd.com", "the existing footer is unchanged");
   const fr = RENDER.certificateModel({ ...base, locale: "fr", tier: "diamond", copies: 50 });
-  assert.deepEqual([fr.thankYou, fr.supportLine, fr.status, fr.copiesLabel], ["MERCI !", "Votre soutien aide à faire vivre la musique.", "SUPPORTER DIAMANT", "Exemplaires achetés"]);
+  assert.deepEqual([fr.heading, fr.thankYou, fr.supportLine, fr.status, fr.copiesLabel], ["CERTIFICAT DE REMERCIEMENT", "MERCI !", "Votre soutien aide \u00e0 faire vivre la musique.", "SUPPORTER DIAMANT", "Exemplaires achet\u00e9s"]);
+  assert.equal(fr.footer, m.footer);
   assert.ok(!/Fan Name/i.test(JSON.stringify(m)), 'never "Fan Name"');
-  assert.ok(!/means the world|African music/i.test(JSON.stringify(T.en.music.certificate)), "the superseded sentence is gone");
-  for (const k of Object.keys(RENDER.certificateModel(base))) assert.ok(!/phone|email|payment|reference|customer/i.test(k), `model has no private field: ${k}`);
-  assert.deepEqual(Object.keys(base).sort(), ["artistName", "artworkDataUrl", "copies", "locale", "songTitle", "supporterName", "tier"], "the renderer's whole input: no contact, payment or customer data");
+  for (const k of Object.keys(RENDER.certificateModel(base))) assert.ok(!/phone|email|payment|reference|customer|cover|artwork/i.test(k), `model has no private field: ${k}`);
+  assert.deepEqual(Object.keys(base).sort(), ["artistName", "copies", "locale", "songTitle", "supporterName", "tier"], "the renderer's whole input: no contact, payment, customer or cover data");
 });
 await test("content: anonymous supporter shows no name, only the category; an undrawable artist or song makes no certificate", () => {
   const m = RENDER.certificateModel({ ...base, supporterName: null });
   assert.equal(m.supporterName, null); assert.equal(m.status, "VIP SUPPORTER");
+  assert.deepEqual([m.recipient, m.recipientIsName], ["VIP Supporter", false], "anonymous: the recipient line is the supporter level, never an empty placeholder");
+  assert.ok(!Object.values(m).some((v) => typeof v === "string" && /undefined|null|Anonymous/i.test(v)), "no placeholder text is drawn");
   assert.throws(() => RENDER.certificateModel({ ...base, artistName: "\u{1F3B5}" }), /certificate_text_not_drawable/);
   assert.throws(() => RENDER.certificateModel({ ...base, songTitle: "العربية" }), /certificate_text_not_drawable/);
   assert.equal(RENDER.certificateModel({ ...base, songTitle: "Love \u{1F496} Song" }).song, "Love Song");
   assert.equal(RENDER.certificateModel({ ...base, songTitle: "A ".repeat(80) }).song.endsWith("…"), true, "very long titles are shortened with an ellipsis");
 });
 let rendered;
-await test("render: a valid portrait PNG (1080 x 1920), a few hundred KB at most, drawn with the song artwork when there is one", async () => {
+await test("render: a valid landscape PNG (1920 x 1080), a few hundred KB at most; no cover image is drawn", async () => {
   rendered = {};
-  for (const [name, input] of [["plain", base], ["art", { ...base, artworkDataUrl: jpeg }]]) {
+  for (const [name, input] of [["plain", base], ["anon", { ...base, supporterName: null }]]) {
     const b = await RENDER.renderCertificatePng(input);
     rendered[name] = b;
     assert.ok(png(b), "PNG signature");
     const meta = await sharp(b).metadata();
-    assert.deepEqual([meta.format, meta.width, meta.height], ["png", RENDER.CERTIFICATE_WIDTH, RENDER.CERTIFICATE_HEIGHT]);
+    assert.deepEqual([meta.format, meta.width, meta.height], ["png", 1920, 1080]);
     assert.ok(b.length > 20_000 && b.length < 900_000, `size ${b.length}`);
   }
-  assert.notEqual(md5(rendered.plain), md5(rendered.art), "the artwork changes the picture");
-  // the artwork really is in the picture: the artwork's red shows up in the matted square, absent in the plain version
-  const centre = async (b) => {
-    const { data, info } = await sharp(b).extract({ left: 540 - 20, top: 760, width: 40, height: 40 }).raw().toBuffer({ resolveWithObject: true });
-    const mean = [0, 0, 0];
-    for (let i = 0; i < data.length; i += info.channels) for (let c = 0; c < 3; c++) mean[c] += data[i + c];
-    return mean.map((v) => Math.round(v / (data.length / info.channels)));
-  };
-  const [r, g, bl] = await centre(rendered.art);
-  assert.ok(r > 140 && g < 90 && bl < 90, `artwork colour present (${r},${g},${bl})`);
-  const [pr, , pb] = await centre(rendered.plain);
-  assert.ok(!(pr > 140 && pb < 90), "no artwork colour without artwork");
+  assert.equal(RENDER.CERTIFICATE_WIDTH, 1920); assert.equal(RENDER.CERTIFICATE_HEIGHT, 1080);
+  const { data } = await sharp(rendered.plain).extract({ left: 70, top: 70, width: 20, height: 20 }).raw().toBuffer({ resolveWithObject: true });
+  assert.ok(data[0] > 230 && data[1] > 225 && data[2] > 215, `warm paper colour (${data[0]},${data[1]},${data[2]})`);
+  assert.notEqual(md5(rendered.plain), md5(rendered.anon), "a named and an anonymous certificate differ");
 });
 await test("render: deterministic (same input = byte-identical PNG), and every supporter level and the anonymous version look different but share one layout", async () => {
   const again = await RENDER.renderCertificatePng(base);
@@ -305,7 +282,7 @@ await test("render: deterministic (same input = byte-identical PNG), and every s
   for (const [tier, copies] of [["supporter", 1], ["vip", 3], ["premium", 5], ["platinum", 10], ["diamond", 50]]) {
     const b = await RENDER.renderCertificatePng({ ...base, tier, copies });
     const meta = await sharp(b).metadata();
-    assert.deepEqual([meta.width, meta.height], [1080, 1920]);
+    assert.deepEqual([meta.width, meta.height], [1920, 1080]);
     seen.add(md5(b));
   }
   assert.equal(seen.size, 5, "five distinct certificates");
@@ -316,7 +293,7 @@ await test("render: long names, African-orthography letters and emoji render wit
   const started = Date.now();
   const long = await RENDER.renderCertificatePng({ ...base, artistName: "Les Frères Essomba & The Douala Orchestra of Cameroon", songTitle: "Ma chérie, reviens à la maison avant la fin de la saison des pluies", supporterName: "Jean-Baptiste Kamdem Nzeukou Fotso" });
   const ipa = await RENDER.renderCertificatePng({ ...base, artistName: "Ɓàbá Ɗɛrè \u{1F3B5}", songTitle: "ŋgɔ ɓɛɓɛ \u{1F496}", supporterName: "ɓɛɓɛ ŋgɔ ɗɔ \u{1F600}" });
-  for (const b of [long, ipa]) { assert.ok(png(b)); const m = await sharp(b).metadata(); assert.deepEqual([m.width, m.height], [1080, 1920]); }
+  for (const b of [long, ipa]) { assert.ok(png(b)); const m = await sharp(b).metadata(); assert.deepEqual([m.width, m.height], [1920, 1080]); }
   assert.ok(Date.now() - started < 20_000, "no slow network fallback");
 });
 
@@ -324,13 +301,12 @@ await test("render: long names, African-orthography letters and emoji render wit
 const BASE_HTML = '<!doctype html><html lang="en"><body><table><tr><td>Your music purchase is ready!</td></tr><tr><td><a href="https://ringoconnectltd.com/api/music/delivery/TOKEN/t1">Download</a></td></tr><tr><td style="border-top:1px solid #E5E7EB;"></td></tr><tr><td style="padding:16px 28px 22px;">Thank you for supporting independent artists through Ringo Connect.</td></tr></table></body></html>';
 const mp3 = Buffer.from("ID3-MP3-BYTES");
 const sendInput = (over = {}) => ({ to: "buyer@example.com", subject: "Your music purchase is ready — Midnight Drive", html: BASE_HTML, replyTo: "artist@example.com", attachments: [{ filename: "Aya Nova - Midnight Drive.mp3", content: mp3 }], idempotencyKey: "music-delivery-row1-v1", orderId: ORDER, ...over });
-const facts = (over = {}) => ({ orderId: ORDER, songId: "t1", songTitle: "Midnight Drive", artistName: "Aya Nova", coverUrl: null, copies: 3, tier: "vip", supporterName: "Ngozi", ...over });
+const facts = (over = {}) => ({ orderId: ORDER, songId: "t1", songTitle: "Midnight Drive", artistName: "Aya Nova", copies: 3, tier: "vip", supporterName: "Ngozi", ...over });
 const fakeDeps = (list, over = {}) => {
   const rendered = [];
   return {
     rendered,
     loadFacts: async () => list,
-    artwork: async () => null,
     render: async (i) => { rendered.push(i); return Buffer.from(`PNG:${i.songTitle}:${i.copies}:${i.tier}:${i.supporterName}`); },
     ...over,
   };
@@ -363,7 +339,7 @@ await test("email: one certificate per DISTINCT song, each ranked on its own cop
   const dup = await ATTACH.withCertificates(sendInput(), fakeDeps([facts({ songId: "a", songTitle: "Same" }), facts({ songId: "b", songTitle: "Same" })]));
   assert.equal(new Set(dup.attachments.map((a) => a.filename)).size, 3, "two songs with one title still get distinct file names");
 });
-await test("email: ANY failure leaves the email exactly as the delivery built it (no certificate facts, render error, artwork error, database error, timeout, nothing drawable)", async () => {
+await test("email: ANY failure leaves the email exactly as the delivery built it (no certificate facts, render error, database error, timeout, nothing drawable)", async () => {
   const input = sendInput();
   const scenarios = {
     "no songs / unpaid": fakeDeps([]),
@@ -376,7 +352,6 @@ await test("email: ANY failure leaves the email exactly as the delivery built it
     assert.deepEqual(out, input, label);
     assert.equal(out.idempotencyKey, "music-delivery-row1-v1", `${label}: key unchanged`);
   }
-  assert.deepEqual(await ATTACH.withCertificates(input, fakeDeps([facts()], { artwork: async () => { throw new Error("cover down"); } })).then((o) => o.attachments.length), [2].length ? 2 : 0, "an artwork failure only means a certificate without artwork");
   const slow = await ATTACH.withCertificates(input, fakeDeps([facts()], { render: () => new Promise(() => {}) }), 30);
   assert.deepEqual(slow, input, "a hung renderer is abandoned after the budget");
   const partial = await ATTACH.withCertificates(input, fakeDeps([facts({ songId: "a", songTitle: "One" }), facts({ songId: "b", songTitle: "Two" })], { render: async (i) => { if (i.songTitle === "One") throw new Error("x"); return Buffer.from("PNG"); } }));
@@ -422,7 +397,7 @@ function deliveryRun({ status = "paid", overrides = {}, dbSeed = seed(), dbHooks
 }
 const certOk = {}; // real attach module
 const certBroken = { "@/lib/music/certificate/attach": () => { throw new Error("module failed to load"); } };
-const certRenderBroken = { "@/lib/music/certificate/render": { renderCertificatePng: async () => { throw new Error("renderer crashed"); }, CERTIFICATE_WIDTH: 1080, CERTIFICATE_HEIGHT: 1920 } };
+const certRenderBroken = { "@/lib/music/certificate/render": { renderCertificatePng: async () => { throw new Error("renderer crashed"); }, CERTIFICATE_WIDTH: 1920, CERTIFICATE_HEIGHT: 1080 } };
 await test("engine + real send(): a verified purchase is delivered as before PLUS the certificate (MP3, secure links, subject and recipient identical to the no-certificate email)", async () => {
   const baseline = deliveryRun({ overrides: certBroken });
   assert.equal(await baseline.engine.processDelivery(baseline.deps, ORDER), "sent");
@@ -441,32 +416,24 @@ await test("engine + real send(): a verified purchase is delivered as before PLU
   assert.ok(B.idempotencyKey.startsWith(A.idempotencyKey), "same send, key only suffixed");
   assert.equal(withCert.log.completed.length, 1); assert.equal(baseline.log.completed.length, 1);
 });
-await test("production wiring end to end: database facts -> the song's cover is DOWNLOADED from this project's storage -> Next's own renderer -> PNG attached to the existing delivery email (MP3, secure link and subject intact)", async () => {
-  const cover = await sharp({ create: { width: 640, height: 480, channels: 3, background: "#2255cc" } }).png().toBuffer();
+await test("production wiring end to end: database facts -> Next's own renderer -> landscape PNG attached to the existing delivery email (MP3, secure link and subject intact); NO image is downloaded", async () => {
   const asked = [];
-  const realFetch = globalThis.fetch, realEnv = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://proj.supabase.co";
-  globalThis.fetch = async (url, init) => { asked.push([String(url), init?.redirect]); return { ok: true, headers: { get: (n) => ({ "content-type": "image/png" }[n.toLowerCase()] ?? null) }, arrayBuffer: async () => cover.buffer.slice(cover.byteOffset, cover.byteOffset + cover.byteLength) }; };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => { asked.push(String(url)); throw new Error("no network access is expected"); };
   try {
     const run = deliveryRun({ overrides: certOk });
     assert.equal(await run.engine.processDelivery(run.deps, ORDER), "sent");
     assert.equal(run.sent.length, 1, "one email");
     const m = run.sent[0];
-    assert.deepEqual(asked, [["https://proj.supabase.co/storage/v1/object/public/uploads/c1.jpg", "error"]], "only the artist's own cover, on this project's storage host, redirects refused");
+    assert.deepEqual(asked, [], "the certificate never fetches a cover (or anything else)");
     assert.equal(m.attachments[0].content.toString(), "REAL-MP3-BYTES", "the MP3 attachment is first and untouched");
     const certs = m.attachments.slice(1);
     assert.equal(certs.length, 2);
-    for (const c of certs) { const meta = await sharp(c.content).metadata(); assert.deepEqual([meta.format, meta.width, meta.height], ["png", 1080, 1920], c.filename); }
-    const px = async (b) => { const { data, info } = await sharp(b).extract({ left: 520, top: 760, width: 40, height: 40 }).raw().toBuffer({ resolveWithObject: true }); let r = 0, g = 0, bl = 0; for (let i = 0; i < data.length; i += info.channels) { r += data[i]; g += data[i + 1]; bl += data[i + 2]; } const n = data.length / info.channels; return [r / n, g / n, bl / n].map(Math.round); };
-    const [r, g, b] = await px(certs[0].content);
-    assert.ok(b > 150 && r < 90, `the downloaded cover is on the first certificate (rgb ${r},${g},${b})`);
-    const [r2, , b2] = await px(certs[1].content);
-    assert.ok(!(b2 > 150 && r2 < 90), "the song without a cover gets the typographic placeholder, not someone else's picture");
+    for (const c of certs) { const meta = await sharp(c.content).metadata(); assert.deepEqual([meta.format, meta.width, meta.height], ["png", 1920, 1080], c.filename); }
     assert.ok(m.html.includes("/api/music/delivery/") && m.subject.startsWith("Your music purchase is ready"), "secure link and the existing subject intact");
     assert.equal(run.log.completed.length, 1);
   } finally {
     globalThis.fetch = realFetch;
-    if (realEnv === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL; else process.env.NEXT_PUBLIC_SUPABASE_URL = realEnv;
   }
 });
 await test("engine + real send(): if the certificate cannot be made (module fails to load / renderer crashes / database error) the delivery email is BYTE-IDENTICAL to the one without the feature, and the order still completes", async () => {

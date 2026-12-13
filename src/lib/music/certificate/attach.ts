@@ -1,7 +1,6 @@
 import { createHash } from "crypto";
 import { translations, type Locale } from "@/lib/i18n/translations";
 import { loadCertificateFacts, type CertificateFacts } from "./facts";
-import { fetchArtworkDataUrl } from "./artwork";
 import { renderCertificatePng, type CertificateInput } from "./render";
 
 // ADDITIVE: adds the Artist Appreciation Certificate(s) to the music delivery email that the existing delivery engine has already built (src/lib/music/delivery). It is called from
@@ -26,7 +25,6 @@ export type SendInput = {
 
 export interface CertificateDeps {
   loadFacts(orderId: string): Promise<CertificateFacts[]>;
-  artwork(coverUrl: string | null): Promise<string | null>;
   render(input: CertificateInput): Promise<Buffer>;
 }
 
@@ -88,7 +86,6 @@ async function build(input: SendInput, deps: CertificateDeps): Promise<SendInput
   const made: { fact: CertificateFacts; png: Buffer }[] = [];
   for (const fact of facts) {
     try {
-      const artworkDataUrl = await deps.artwork(fact.coverUrl).catch(() => null);
       const png = await deps.render({
         locale,
         artistName: fact.artistName,
@@ -96,7 +93,6 @@ async function build(input: SendInput, deps: CertificateDeps): Promise<SendInput
         copies: fact.copies,
         tier: fact.tier,
         supporterName: fact.supporterName,
-        artworkDataUrl,
       });
       if (png.length > 0) made.push({ fact, png });
     } catch (err) {
@@ -135,11 +131,10 @@ export async function withCertificates<T extends SendInput>(input: T, deps: Cert
   }
 }
 
-/** The production wiring: the paid order's facts from the database, the cover from this project's own storage, the PNG from the template. */
+/** The production wiring: the paid order's facts from the database and the PNG from the template (no image is ever fetched). */
 export function productionCertificateDeps(db: { from: (table: string) => any }): CertificateDeps {
   return {
     loadFacts: (orderId) => loadCertificateFacts(db, orderId),
-    artwork: (coverUrl) => fetchArtworkDataUrl(coverUrl),
     render: (input) => renderCertificatePng(input),
   };
 }
