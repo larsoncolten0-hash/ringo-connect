@@ -50,20 +50,16 @@ await test("ranking: the English names are exactly Supporter / VIP Supporter / P
   assert.deepEqual(Object.keys(T.fr.music.certificate).sort(), Object.keys(T.en.music.certificate).sort(), "EN and FR have the same keys");
 });
 
-// ------------------------------------------------------------------ 2. the supporter's name
-await test("name: optional, cleaned, 40 characters max (rejected, never cut), anonymous when blank, only drawable characters", () => {
-  const c = NAME.cleanSupporterName;
-  assert.deepEqual(c(undefined), { ok: true, value: null }); assert.deepEqual(c(null), { ok: true, value: null }); assert.deepEqual(c("   "), { ok: true, value: null });
-  assert.deepEqual(c("  Marie   Claire "), { ok: true, value: "Marie Claire" });
-  assert.deepEqual(c("Ngozi \u{1F600}"), { ok: true, value: "Ngozi" }, "emoji dropped");
-  assert.deepEqual(c("​‮"), { ok: true, value: null }, "invisible / bidi characters only = anonymous");
-  assert.deepEqual(c("<b>Ann</b>"), { ok: true, value: "bAnn/b" }, "angle brackets never survive");
-  assert.deepEqual(c("x".repeat(40)), { ok: true, value: "x".repeat(40) });
-  assert.deepEqual(c("x".repeat(41)), { ok: false, error: "too_long" });
-  assert.deepEqual(c(42), { ok: false, error: "invalid" });
-  assert.equal(c("ɓɛɓɛ ŋgɔ").value, "ɓɛɓɛ ŋgɔ", "African orthography letters are kept");
-  assert.equal(NAME.displaySupporterName("x".repeat(60)), null, "an over-long stored value is not drawn");
+// ------------------------------------------------------------------ 2. the buyer's name (the normal checkout name)
+await test("name: the stored checkout name is cleaned for drawing: whitespace collapsed, undrawable characters dropped, African orthography kept; emails, phone numbers and nothing-usable are anonymous", () => {
+  const d = NAME.displayCheckoutName;
+  assert.equal(d("  Marie   Claire "), "Marie Claire");
+  assert.equal(d("Ngozi \u{1F600}"), "Ngozi", "emoji dropped");
+  assert.equal(d("<b>Ann</b>"), "bAnn/b", "angle brackets never survive");
+  assert.equal(d("\u0253\u025b\u0253\u025b \u014bg\u0254"), "\u0253\u025b\u0253\u025b \u014bg\u0254", "African orthography letters are kept");
+  for (const none of [undefined, null, 42, "", "   ", "\u200b\u202e", "\u{1F3B5}", "J", "buyer@example.com", "+237 677 12 34 56", "677123456"]) assert.equal(d(none), null, `${JSON.stringify(none)} is anonymous`);
   assert.equal(NAME.drawableText("Love \u{1F496} Song"), "Love Song");
+  for (const gone of ["cleanSupporterName", "displaySupporterName", "certificateRecipientName", "SUPPORTER_NAME_MAX"]) assert.equal(gone in NAME, false, `${gone} is retired`);
 });
 
 // ------------------------------------------------------------------ 3. fonts
@@ -88,7 +84,7 @@ await test("fonts: embedded base64 == the TTF files, README lists their SHA-256,
 
 // ------------------------------------------------------------------ 4. the facts: only from a PAID order, verified quantities per song
 const seed = (over = {}) => ({
-  music_orders: [{ id: ORDER, profile_id: "p1", payment_status: "paid", status: "completed", customer_email: "Buyer@Example.com", supporter_name: "Ngozi Adebayo", profiles: { name: "Aya Nova", username: "aya" }, ...over.order }],
+  music_orders: [{ id: ORDER, profile_id: "p1", payment_status: "paid", status: "completed", customer_email: "Buyer@Example.com", customer_name: "Marie-Claire Ngono", profiles: { name: "Aya Nova", username: "aya" }, ...over.order }],
   music_order_items: over.items ?? [
     ...[1, 2, 3].map((n) => ({ id: `a${n}`, order_id: ORDER, item_type: "song", track_id: "t1", quantity: 1, created_at: "2027-01-20T10:00:00Z" })),
     { id: "b1", order_id: ORDER, item_type: "song", track_id: "t2", quantity: 1, created_at: "2027-01-20T10:00:00Z" },
@@ -106,7 +102,7 @@ await test("facts: a paid order gives one entry per DISTINCT song with that song
   const db = makeDb(seed());
   const f = await FACTS.loadCertificateFacts(db.client, ORDER);
   assert.deepEqual(f.map((x) => [x.songTitle, x.copies, x.tier]), [["Midnight Drive", 3, "vip"], ["Sunrise", 1, "supporter"]], "3 + 1 copies are NOT combined into 4");
-  assert.ok(f.every((x) => x.artistName === "Aya Nova" && x.supporterName === "Ngozi Adebayo" && x.orderId === ORDER));
+  assert.ok(f.every((x) => x.artistName === "Aya Nova" && x.recipientName === "Marie-Claire Ngono" && x.orderId === ORDER));
   assert.ok(db.calls.every((c) => c.mode === "select"), "read-only");
 });
 await test("facts: pending / unpaid / failed / unverified / unknown payment status -> NO certificate", async () => {
@@ -124,10 +120,10 @@ await test("facts: copies come from verified song rows only (a row in an order t
   const none = await FACTS.loadCertificateFacts(makeDb(seed({ items: [{ id: "r", order_id: ORDER, item_type: "release", track_id: null, quantity: 1, created_at: "x" }] })).client, ORDER);
   assert.deepEqual(none, [], "an order with no song gets no certificate");
 });
-await test("facts: before the supporter_name migration is applied the certificate is still made, anonymously; the cap and the order are stable", async () => {
-  const db = makeDb(seed(), { fail: ({ table, columns }) => (table === "music_orders" && columns.includes("supporter_name") ? { code: "42703", message: "column music_orders.supporter_name does not exist" } : null) });
+await test("facts: the cap and the order are stable; the order's checkout name is used for every song", async () => {
+  const db = makeDb(seed());
   const f = await FACTS.loadCertificateFacts(db.client, ORDER);
-  assert.equal(f.length, 2); assert.ok(f.every((x) => x.supporterName === null));
+  assert.equal(f.length, 2); assert.ok(f.every((x) => x.recipientName === "Marie-Claire Ngono"));
   const many = Array.from({ length: 9 }, (_, i) => ({ id: `s${i}`, order_id: ORDER, item_type: "song", track_id: `m${i}`, quantity: 1, created_at: `2027-01-20T10:00:0${i}Z` }));
   const tracks = many.map((m, i) => ({ id: m.track_id, title: `Song ${i}`, profile_id: "p1" }));
   const capped = await FACTS.loadCertificateFacts(makeDb(seed({ items: many, tracks })).client, ORDER);
@@ -137,7 +133,7 @@ await test("facts: before the supporter_name migration is applied the certificat
 });
 // ---- CUMULATIVE ranking: per song, per buyer (the order's delivery email, within the artist), across all paid orders
 const BUYER = "buyer@example.com";
-const orderRow = (id, over = {}) => ({ id, profile_id: "p1", payment_status: "paid", status: "completed", customer_email: BUYER, supporter_name: null, profiles: { name: "Aya Nova", username: "aya" }, ...over });
+const orderRow = (id, over = {}) => ({ id, profile_id: "p1", payment_status: "paid", status: "completed", customer_email: BUYER, customer_name: "Marie-Claire Ngono", profiles: { name: "Aya Nova", username: "aya" }, ...over });
 const songRows = (orderId, track, n) => Array.from({ length: n }, (_, i) => ({ id: `${orderId}-${track}-${i}`, order_id: orderId, item_type: "song", track_id: track, quantity: 1, created_at: "2027-01-20T10:00:00Z" }));
 const TRACKS = [
   { id: "t1", title: "Midnight Drive", profile_id: "p1" },
@@ -150,13 +146,13 @@ const byTitle = (facts) => Object.fromEntries(facts.map((f) => [f.songTitle, [f.
 
 await test("ranking is CUMULATIVE per song: the buyer's paid copies of that song across ALL their paid orders count (this order + earlier ones), matched on the delivery email regardless of letter case (the order route stores it trimmed)", async () => {
   const db = cumDb(
-    [orderRow(O(1), { supporter_name: "Ngozi" }), orderRow(O(2), { customer_email: "BUYER@Example.com", supporter_name: "Someone Else" }), orderRow(O(3), { customer_email: "Buyer@example.COM" })],
+    [orderRow(O(1), { customer_name: "Ngozi" }), orderRow(O(2), { customer_email: "BUYER@Example.com", customer_name: "Someone Else" }), orderRow(O(3), { customer_email: "Buyer@example.COM" })],
     [...songRows(O(1), "t1", 1), ...songRows(O(2), "t1", 2), ...songRows(O(3), "t1", 1)]
   );
   const f = await FACTS.loadCertificateFacts(db.client, O(1));
   assert.equal(f.length, 1);
   assert.deepEqual([f[0].copies, f[0].copiesThisOrder, f[0].tier], [4, 1, "vip"], "1 now + 2 + 1 earlier = 4 -> VIP Supporter (not Supporter)");
-  assert.equal(f[0].supporterName, "Ngozi", "the name printed is this order's own, never another order's");
+  assert.equal(f[0].recipientName, "Ngozi", "the name printed is this order's own, never another order's");
   const later = await FACTS.loadCertificateFacts(db.client, O(3));
   assert.deepEqual([later[0].copies, later[0].tier], [4, "vip"], "every paid order of the buyer sees the same running total");
   assert.ok(db.calls.every((c) => c.mode === "select"), "read-only");
@@ -200,7 +196,10 @@ await test("buyer matching is exact and private: '_' and '%' in an address are n
   const db = cumDb([orderRow(O(1)), orderRow(O(2))], [...songRows(O(1), "t1", 1), ...songRows(O(2), "t1", 1)]);
   const out = await FACTS.loadCertificateFacts(db.client, O(1));
   assert.ok(!JSON.stringify(out).includes("example.com") && !/phone|email|customer/i.test(Object.keys(out[0]).join()), "the facts carry no contact detail");
-  for (const c of db.calls) assert.ok(!/customer_phone|customer_name|phone/.test(c.columns), `${c.table}: no phone / legal-name column is ever selected (${c.columns})`);
+  for (const c of db.calls) {
+    assert.ok(!/phone/.test(c.columns), `${c.table}: the phone number is never selected (${c.columns})`);
+    assert.ok(!/customer_name/.test(c.columns) || (c.table === "music_orders" && c.columns.includes("profiles(")), `${c.table}: a name is read only from the order being delivered (${c.columns})`);
+  }
 });
 await test("ranking: if the earlier-orders lookup cannot be made the certificate is still produced from this order alone (it can only under-state, never block the email)", async () => {
   const items = [...songRows(O(1), "t1", 1), ...songRows(O(2), "t1", 4)];
@@ -215,11 +214,30 @@ await test("ranking: if the earlier-orders lookup cannot be made the certificate
 await test("ranking: a certificate is never made for the order being delivered if that order is cancelled or refunded; the certificate shows the cumulative total it is ranked on", async () => {
   for (const status of ["cancelled", "refunded"]) assert.deepEqual(await FACTS.loadCertificateFacts(cumDb([orderRow(O(1), { status })], songRows(O(1), "t1", 3)).client, O(1)), [], status);
   const f = await FACTS.loadCertificateFacts(cumDb([orderRow(O(1)), orderRow(O(2))], [...songRows(O(1), "t1", 1), ...songRows(O(2), "t1", 9)]).client, O(1));
-  const m = RENDER.certificateModel({ locale: "en", artistName: f[0].artistName, songTitle: f[0].songTitle, copies: f[0].copies, tier: f[0].tier, supporterName: null, artworkDataUrl: null });
-  assert.deepEqual([m.copies, m.status], ["10", "PLATINUM SUPPORTER"], "10 copies shown, Platinum: the number and the level always agree");
+  const m = RENDER.certificateModel({ locale: "en", artistName: f[0].artistName, songTitle: f[0].songTitle, copies: f[0].copies, tier: f[0].tier, recipientName: null });
+  assert.deepEqual([m.copies, m.status], ["10", "Platinum Supporter"], "10 copies shown, Platinum: the number and the level always agree");
 });
-await test("facts: a supporter name that is unusable or over-long is not drawn (anonymous)", async () => {
-  for (const stored of ["", "   ", "x".repeat(60), "​"]) assert.equal((await FACTS.loadCertificateFacts(makeDb(seed({ order: { supporter_name: stored } })).client, ORDER))[0].supporterName, null);
+await test("recipient: the buyer's NORMAL CHECKOUT name (music_orders.customer_name) is the certificate recipient on every song; the supporter level never stands in for it", async () => {
+  const f = await FACTS.loadCertificateFacts(makeDb(seed()).client, ORDER);
+  assert.ok(f.length === 2 && f.every((x) => x.recipientName === "Marie-Claire Ngono"));
+  assert.ok(f.every((x) => !/supporter|vip|premium|platinum|diamond/i.test(String(x.recipientName))));
+});
+await test("recipient: the checkout name (music_orders.customer_name) is authoritative: nothing else can set or override it; an email, a phone number or an unusable value is anonymous", async () => {
+  const name = async (order) => (await FACTS.loadCertificateFacts(makeDb(seed({ order })).client, ORDER))[0].recipientName;
+  assert.equal(await name({}), "Marie-Claire Ngono");
+  assert.equal(await name({ supporter_name: "Impostor", certificate_name: "Impostor" }), "Marie-Claire Ngono", "a stray override column on the row changes nothing");
+  for (const none of [null, "", "   ", "\u{1F3B5}"]) assert.equal(await name({ customer_name: none }), null, `no usable checkout name ${JSON.stringify(none)} = anonymous`);
+  for (const notAName of ["buyer@example.com", "+237 677 12 34 56", "677123456", "J"]) assert.equal(await name({ customer_name: notAName }), null, `${notAName} is not displayed as a name`);
+  assert.equal(await name({ customer_name: "  Ann   \u{1F389}  Lee " }), "Ann Lee", "cleaned: whitespace collapsed, undrawable characters dropped");
+  assert.equal(await name({ customer_name: "\u0186w\u01d0 N\u2019D\u00f4ngo".replace("\u2019", "'") }), "\u0186w\u01d0 N'D\u00f4ngo", "African orthography is kept");
+  const db = makeDb(seed());
+  await FACTS.loadCertificateFacts(db.client, ORDER);
+  assert.ok(db.calls.every((c) => !/supporter_name/.test(c.columns || "")), "the loader never selects a second name column");
+});
+await test("recipient: the name comes only from the stored, paid order (the loader takes an order id and nothing else)", async () => {
+  assert.equal(FACTS.loadCertificateFacts.length, 2, "(db, orderId): no name parameter exists");
+  const db = makeDb(seed({ order: { payment_status: "pending" } }));
+  assert.deepEqual(await FACTS.loadCertificateFacts(db.client, ORDER), [], "an unpaid order yields no certificate, whatever name it holds");
 });
 
 // ------------------------------------------------------------------ 5. no artwork: the certificate never shows or downloads a cover
@@ -232,82 +250,164 @@ await test("no artwork: the facts carry no cover URL, the cover column is never 
 });
 
 // ------------------------------------------------------------------ 6. the certificate itself
-const base = { locale: "en", artistName: "Aya Nova", songTitle: "Midnight Drive", copies: 3, tier: "vip", supporterName: "Ngozi Adebayo" };
-await test("content: the approved wording, hierarchy, artist, song, verified copies, category and supporter name are exactly what is drawn (EN and FR); nothing private is an input", () => {
+const base = { locale: "en", artistName: "Aya Nova", songTitle: "Midnight Drive", copies: 3, tier: "vip", recipientName: "Marie-Claire Ngono" };
+await test("content: the approved wording and hierarchy; the buyer's name is the recipient and the supporter level is a SEPARATE fan-status element (EN and FR)", () => {
   const m = RENDER.certificateModel(base);
-  assert.deepEqual([m.artist, m.song, m.copies, m.status, m.supporterName, m.level], ["Aya Nova", "Midnight Drive", "3", "VIP SUPPORTER", "Ngozi Adebayo", 2]);
-  assert.deepEqual([m.brand, m.heading, m.presentedBy, m.presentedTo], ["RINGO CONNECT", "CERTIFICATE OF APPRECIATION", "Presented by", "This certificate is proudly presented to"]);
-  assert.equal(m.recipient, "Ngozi Adebayo"); assert.equal(m.recipientIsName, true);
-  assert.equal(m.messageOne, "In recognition of your purchase of this artist's music and your contribution to their creative journey.");
-  assert.equal(m.messageTwo, "Your support encourages independent artists to continue creating, sharing their talent and bringing music to life.");
-  assert.deepEqual([m.thankYou, m.supportLine, m.songLabel, m.copiesLabel], ["THANK YOU!", "Your support helps keep music alive.", "Song Title", "Copies Purchased"]);
-  assert.equal(m.footer, "RINGO CONNECT  \u00b7  ringoconnectltd.com", "the existing footer is unchanged");
+  assert.deepEqual([m.brand, m.heading, m.presentedBy, m.artist, m.presentedTo], ["RINGO CONNECT", "CERTIFICATE OF APPRECIATION", "Presented by", "Aya Nova", "This certificate is proudly presented to"]);
+  assert.deepEqual([m.recipient, m.recipientIsName, m.recipientName], ["Marie-Claire Ngono", true, "Marie-Claire Ngono"]);
+  assert.deepEqual([m.recognition, m.song, m.songQuoted], ["In recognition of your purchase of", "Midnight Drive", '"Midnight Drive"']);
+  assert.deepEqual([m.fanStatusLabel, m.status, m.level], ["FAN STATUS", "VIP Supporter", 2]);
+  assert.notEqual(m.recipient, m.status, "the level never replaces the name");
+  assert.ok(!/supporter/i.test(m.recipient));
+  assert.deepEqual([m.thankYou, m.supportLine], ["THANK YOU!", "Your support helps keep music alive."]);
+  assert.equal(m.encouragement, "Your support encourages artists to continue creating and sharing their talents.");
+  assert.deepEqual([m.songLabel, m.song, m.copiesLabel, m.copies], ["Song Title", "Midnight Drive", "Copies Purchased", "3"]);
   const fr = RENDER.certificateModel({ ...base, locale: "fr", tier: "diamond", copies: 50 });
-  assert.deepEqual([fr.heading, fr.thankYou, fr.supportLine, fr.status, fr.copiesLabel], ["CERTIFICAT DE REMERCIEMENT", "MERCI !", "Votre soutien aide \u00e0 faire vivre la musique.", "SUPPORTER DIAMANT", "Exemplaires achet\u00e9s"]);
-  assert.equal(fr.footer, m.footer);
-  assert.ok(!/Fan Name/i.test(JSON.stringify(m)), 'never "Fan Name"');
-  for (const k of Object.keys(RENDER.certificateModel(base))) assert.ok(!/phone|email|payment|reference|customer|cover|artwork/i.test(k), `model has no private field: ${k}`);
-  assert.deepEqual(Object.keys(base).sort(), ["artistName", "copies", "locale", "songTitle", "supporterName", "tier"], "the renderer's whole input: no contact, payment, customer or cover data");
+  assert.deepEqual([fr.heading, fr.presentedBy, fr.presentedTo, fr.recognition, fr.fanStatusLabel, fr.status, fr.thankYou, fr.supportLine, fr.songLabel, fr.copiesLabel, fr.copies],
+    ["CERTIFICAT DE REMERCIEMENT", "Pr\u00e9sent\u00e9 par", "Ce certificat est fi\u00e8rement d\u00e9cern\u00e9 \u00e0", "En reconnaissance de votre achat de", "STATUT DE FAN", "Supporter Diamant", "MERCI !", "Votre soutien aide \u00e0 faire vivre la musique.", "Titre du morceau", "Exemplaires achet\u00e9s", "50"]);
+  assert.equal(fr.encouragement, "Votre soutien encourage les artistes \u00e0 continuer de cr\u00e9er et de partager leurs talents.");
+  assert.equal(fr.recipient, "Marie-Claire Ngono");
+  for (const k of Object.keys(m)) assert.ok(!/phone|email|payment|reference|customer|cover|artwork/i.test(k), `model has no private field: ${k}`);
+  assert.deepEqual(Object.keys(base).sort(), ["artistName", "copies", "locale", "recipientName", "songTitle", "tier"], "the renderer's whole input: no contact, payment, customer or cover data, and no colour or theme (the tier alone selects the design)");
 });
-await test("content: anonymous supporter shows no name, only the category; an undrawable artist or song makes no certificate", () => {
-  const m = RENDER.certificateModel({ ...base, supporterName: null });
-  assert.equal(m.supporterName, null); assert.equal(m.status, "VIP SUPPORTER");
-  assert.deepEqual([m.recipient, m.recipientIsName], ["VIP Supporter", false], "anonymous: the recipient line is the supporter level, never an empty placeholder");
-  assert.ok(!Object.values(m).some((v) => typeof v === "string" && /undefined|null|Anonymous/i.test(v)), "no placeholder text is drawn");
+await test("content: the five levels read Supporter / VIP / Premium / Platinum / Diamond Supporter at 1-2 / 3-4 / 5-9 / 10-49 / 50+ copies, each with its copy count (EN and FR)", () => {
+  const en = ["Supporter", "VIP Supporter", "Premium Supporter", "Platinum Supporter", "Diamond Supporter"], fr = ["Supporter", "Supporter VIP", "Supporter Premium", "Supporter Platine", "Supporter Diamant"];
+  [[1, 0], [2, 0], [3, 1], [4, 1], [5, 2], [9, 2], [10, 3], [49, 3], [50, 4], [64, 4]].forEach(([copies, i]) => {
+    const tier = RANK.supporterTier(copies);
+    assert.equal(RENDER.certificateModel({ ...base, tier, copies }).status, en[i], `${copies} copies (EN)`);
+    assert.equal(RENDER.certificateModel({ ...base, tier, copies, locale: "fr" }).status, fr[i], `${copies} copies (FR)`);
+    assert.equal(RENDER.certificateModel({ ...base, tier, copies }).copies, String(copies));
+  });
+});
+await test("content: an anonymous buyer gets a warm generic recipient line (never a made-up name, an empty placeholder or the supporter level) and the fan status is still shown separately", () => {
+  const levels = ["supporter", "vip", "premium", "platinum", "diamond"];
+  for (const locale of ["en", "fr"]) for (const tier of levels) {
+    const m = RENDER.certificateModel({ ...base, locale, tier, recipientName: null });
+    assert.equal(m.recipientIsName, false); assert.equal(m.recipientName, null);
+    assert.equal(m.recipient, locale === "en" ? "Valued Music Fan" : "Pr\u00e9cieux fan de musique");
+    assert.ok(!/supporter/i.test(m.recipient) && m.recipient !== m.status, "the level is not the recipient");
+    assert.ok(m.status && m.fanStatusLabel, "the level is still shown, separately");
+    assert.ok(!Object.values(m).some((v) => typeof v === "string" && /undefined|null|\{|\[/.test(v)), "no placeholder text is drawn");
+  }
   assert.throws(() => RENDER.certificateModel({ ...base, artistName: "\u{1F3B5}" }), /certificate_text_not_drawable/);
-  assert.throws(() => RENDER.certificateModel({ ...base, songTitle: "العربية" }), /certificate_text_not_drawable/);
+  assert.throws(() => RENDER.certificateModel({ ...base, songTitle: "\u0627\u0644\u0639\u0631\u0628\u064a\u0629" }), /certificate_text_not_drawable/);
   assert.equal(RENDER.certificateModel({ ...base, songTitle: "Love \u{1F496} Song" }).song, "Love Song");
-  assert.equal(RENDER.certificateModel({ ...base, songTitle: "A ".repeat(80) }).song.endsWith("…"), true, "very long titles are shortened with an ellipsis");
 });
+await test("content: long artist, buyer and song texts are kept whole up to generous limits (they wrap); only beyond that are they shortened at a word boundary with an ellipsis", () => {
+  const long = RENDER.certificateModel({ ...base, artistName: "Les Fr\u00e8res Essomba & The Douala Orchestra of Cameroon", recipientName: "Jean-Baptiste Kamdem Nzeukou Fotso Mbarga Atangana", songTitle: "Ma ch\u00e9rie, reviens \u00e0 la maison avant la fin de la saison des pluies et des grandes vagues" });
+  assert.deepEqual([long.artist, long.recipient, long.song], ["Les Fr\u00e8res Essomba & The Douala Orchestra of Cameroon", "Jean-Baptiste Kamdem Nzeukou Fotso Mbarga Atangana", "Ma ch\u00e9rie, reviens \u00e0 la maison avant la fin de la saison des pluies et des grandes vagues"]);
+  const huge = RENDER.certificateModel({ ...base, artistName: "A ".repeat(80), songTitle: "B ".repeat(80), recipientName: "C ".repeat(60) });
+  for (const v of [huge.artist, huge.song, huge.recipient]) assert.ok(v.endsWith("\u2026") && !/\s\u2026$/.test(v), "shortened with an ellipsis, no dangling space");
+});
+await test("wording: the word 'independent' appears nowhere in the certificate copy or its EN / FR translations; the rejected sentence is gone; the approved lines are exact", () => {
+  for (const loc of ["en", "fr"]) {
+    const text = JSON.stringify(T[loc].music.certificate, (k, v) => (typeof v === "function" ? v("SONG", "ARTIST") : v));
+    assert.ok(!/ind\u00e9pendan|independen/i.test(text), `${loc}: no 'independent'`);
+    assert.ok(!/means the world|African music|Fan Name/i.test(text), `${loc}: rejected wording absent`);
+  }
+  assert.ok(!/independen|ind\u00e9pendan/i.test(read("src/lib/music/certificate/render.tsx").replace(/\bindependently\b/gi, "")), "not in the renderer either");
+  assert.equal(T.en.music.certificate.supportLine, "Your support helps keep music alive.");
+  assert.deepEqual(Object.keys(T.en.music.certificate).sort(), Object.keys(T.fr.music.certificate).sort(), "EN and FR have the same keys");
+});
+await test("wording: the existing footer is unchanged (same text, size, spacing and colour as the original certificate)", () => {
+  assert.equal(RENDER.certificateModel(base).footer, "RINGO CONNECT  \u00b7  ringoconnectltd.com");
+  assert.equal(RENDER.certificateModel({ ...base, locale: "fr" }).footer, "RINGO CONNECT  \u00b7  ringoconnectltd.com");
+  const original = git("show c07b46c:src/lib/music/certificate/render.tsx");
+  const style = (src) => src.match(/position: "absolute", bottom: \d+, (fontSize: 17, letterSpacing: 5, color: "#8E8A98")/)?.[1];
+  assert.ok(original.includes("ringoconnectltd.com") && style(original));
+  const nowSrc = read("src/lib/music/certificate/render.tsx");
+  assert.ok(nowSrc.includes("const FOOTER_INK = \"#8E8A98\"") && /position: "absolute", bottom: \d+, fontSize: 17, letterSpacing: 5, color: FOOTER_INK/.test(nowSrc), "same size 17, spacing 5, colour #8E8A98");
+});
+await test("wording: the purchase-delivery email's sign-off no longer says 'independent' (EN and FR) and the rest of the delivery copy is unchanged", () => {
+  assert.equal(T.en.music.delivery.thanks, "Thank you for supporting artists through Ringo Connect.");
+  assert.equal(T.fr.music.delivery.thanks, "Merci de soutenir les artistes avec Ringo Connect.");
+  for (const loc of ["en", "fr"]) assert.ok(!/ind\u00e9pendan|independen/i.test(JSON.stringify(T[loc].music.delivery)), `${loc}: no 'independent' anywhere in the delivery email copy`);
+  const changed = git(`diff -U0 ${BASE} -- src/lib/i18n/translations.en.ts src/lib/i18n/translations.fr.ts`).split("\n").filter((l) => /^[-+] /.test(l) && /thanks:/.test(l));
+  assert.equal(changed.length, 4, "exactly the one sign-off line per language changed (+ and -)");
+});
+
 let rendered;
-await test("render: a valid landscape PNG (1920 x 1080), a few hundred KB at most; no cover image is drawn", async () => {
+const pixel = async (b, x, y) => [...(await sharp(b).extract({ left: x, top: y, width: 1, height: 1 }).raw().toBuffer())].slice(0, 3);
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const near = (a, b, t = 6) => a.every((v, i) => Math.abs(v - b[i]) <= t);
+const PAPER = [246, 242, 234];
+await test("render: a valid SQUARE PNG, exactly 1080 x 1080, a few hundred KB at most; no cover image is drawn", async () => {
   rendered = {};
-  for (const [name, input] of [["plain", base], ["anon", { ...base, supporterName: null }]]) {
+  for (const [name, input] of [["plain", base], ["anon", { ...base, recipientName: null }]]) {
     const b = await RENDER.renderCertificatePng(input);
     rendered[name] = b;
     assert.ok(png(b), "PNG signature");
     const meta = await sharp(b).metadata();
-    assert.deepEqual([meta.format, meta.width, meta.height], ["png", 1920, 1080]);
+    assert.deepEqual([meta.format, meta.width, meta.height], ["png", 1080, 1080]);
     assert.ok(b.length > 20_000 && b.length < 900_000, `size ${b.length}`);
   }
-  assert.equal(RENDER.CERTIFICATE_WIDTH, 1920); assert.equal(RENDER.CERTIFICATE_HEIGHT, 1080);
-  const { data } = await sharp(rendered.plain).extract({ left: 70, top: 70, width: 20, height: 20 }).raw().toBuffer({ resolveWithObject: true });
-  assert.ok(data[0] > 230 && data[1] > 225 && data[2] > 215, `warm paper colour (${data[0]},${data[1]},${data[2]})`);
+  assert.deepEqual([RENDER.CERTIFICATE_WIDTH, RENDER.CERTIFICATE_HEIGHT], [1080, 1080]);
+  assert.ok(near(await pixel(rendered.plain, 90, 540), PAPER, 6), "warm paper base");
   assert.notEqual(md5(rendered.plain), md5(rendered.anon), "a named and an anonymous certificate differ");
 });
-await test("render: deterministic (same input = byte-identical PNG), and every supporter level and the anonymous version look different but share one layout", async () => {
+await test("themes: ONE renderer, five controlled themes with the approved colours; the tier alone selects the theme (the band of every certificate is that tier's supporting colour)", async () => {
+  const want = { supporter: ["#315B49", "#DCE8E2"], vip: ["#315B8A", "#DCE7F5"], premium: ["#70418C", "#E9DDF3"], platinum: ["#80613C", "#E8E1D5"], diamond: ["#9A6A18", "#F3E5C5"] };
+  assert.deepEqual(Object.fromEntries(Object.entries(RENDER.TIER_THEMES).map(([k, v]) => [k, [v.main, v.bg]])), want);
+  assert.equal(new Set(Object.values(RENDER.TIER_THEMES).map((v) => v.frame)).size, 5, "five different frame variations");
+  const seen = new Set();
+  for (const [tier, [main, bg]] of Object.entries(want)) for (const locale of ["en", "fr"]) for (const recipientName of ["Ngozi Adebayo", null]) {
+    const b = await RENDER.renderCertificatePng({ ...base, tier, locale, recipientName, copies: { supporter: 1, vip: 3, premium: 5, platinum: 10, diamond: 50 }[tier] });
+    assert.ok(near(await pixel(b, 44, 300), hex(bg), 4), `${tier}/${locale}: band colour ${bg}`);
+    assert.ok(near(await pixel(b, 30, 300), hex(main), 8), `${tier}/${locale}: outer frame line ${main}`);
+    if (locale === "en" && recipientName) seen.add(md5(b));
+  }
+  assert.equal(seen.size, 5, "five distinct certificates");
+});
+await test("render: all essential content stays inside the safe area, for every tier, EN and FR, named and anonymous, with very long artist, buyer and song texts", async () => {
+  const L = { artistName: "Les Fr\u00e8res Essomba & The Douala Orchestra of Cameroon", songTitle: "Ma ch\u00e9rie, reviens \u00e0 la maison avant la fin de la saison des pluies et des grandes vagues", recipientName: "Jean-Baptiste Kamdem Nzeukou Fotso Mbarga Atangana" };
+  const quiet = async (b, x0, x1, y0, y1) => {
+    const { data, info } = await sharp(b).extract({ left: x0, top: y0, width: x1 - x0, height: y1 - y0 }).raw().toBuffer({ resolveWithObject: true });
+    for (let i = 0; i < data.length; i += info.channels) if (!near([data[i], data[i + 1], data[i + 2]], PAPER, 8)) return false;
+    return true;
+  };
+  for (const tier of ["supporter", "vip", "premium", "platinum", "diamond"]) for (const locale of ["en", "fr"]) for (const recipientName of [L.recipientName, null]) {
+    const b = await RENDER.renderCertificatePng({ ...base, ...L, recipientName, tier, locale, copies: 64 });
+    const meta = await sharp(b).metadata(); assert.deepEqual([meta.width, meta.height], [1080, 1080]);
+    const tag = `${tier}/${locale}/${recipientName ? "named" : "anon"}`;
+    assert.ok(await quiet(b, 84, 116, 100, 960), `${tag}: nothing in the left margin`);
+    assert.ok(await quiet(b, 964, 996, 100, 960), `${tag}: nothing in the right margin`);
+    assert.ok(await quiet(b, 100, 980, 80, 96), `${tag}: nothing above the content`);
+    assert.ok(await quiet(b, 100, 980, 999, 1003), `${tag}: nothing crowds the bottom frame`);
+  }
+});
+await test("render: deterministic (same input = byte-identical PNG); every level and the anonymous version look different but share one layout and size", async () => {
   const again = await RENDER.renderCertificatePng(base);
   assert.equal(md5(again), md5(rendered.plain), "identical bytes on a second render");
   const seen = new Set();
   for (const [tier, copies] of [["supporter", 1], ["vip", 3], ["premium", 5], ["platinum", 10], ["diamond", 50]]) {
     const b = await RENDER.renderCertificatePng({ ...base, tier, copies });
     const meta = await sharp(b).metadata();
-    assert.deepEqual([meta.width, meta.height], [1920, 1080]);
+    assert.deepEqual([meta.width, meta.height], [1080, 1080]);
     seen.add(md5(b));
   }
   assert.equal(seen.size, 5, "five distinct certificates");
-  assert.notEqual(md5(await RENDER.renderCertificatePng({ ...base, supporterName: null })), md5(rendered.plain));
+  assert.notEqual(md5(await RENDER.renderCertificatePng({ ...base, recipientName: null })), md5(rendered.plain));
   assert.notEqual(md5(await RENDER.renderCertificatePng({ ...base, locale: "fr" })), md5(rendered.plain));
 });
 await test("render: long names, African-orthography letters and emoji render without exploding the layout (and without any network lookup)", async () => {
   const started = Date.now();
-  const long = await RENDER.renderCertificatePng({ ...base, artistName: "Les Frères Essomba & The Douala Orchestra of Cameroon", songTitle: "Ma chérie, reviens à la maison avant la fin de la saison des pluies", supporterName: "Jean-Baptiste Kamdem Nzeukou Fotso" });
-  const ipa = await RENDER.renderCertificatePng({ ...base, artistName: "Ɓàbá Ɗɛrè \u{1F3B5}", songTitle: "ŋgɔ ɓɛɓɛ \u{1F496}", supporterName: "ɓɛɓɛ ŋgɔ ɗɔ \u{1F600}" });
-  for (const b of [long, ipa]) { assert.ok(png(b)); const m = await sharp(b).metadata(); assert.deepEqual([m.width, m.height], [1920, 1080]); }
+  const long = await RENDER.renderCertificatePng({ ...base, artistName: "Les Frères Essomba & The Douala Orchestra of Cameroon", songTitle: "Ma chérie, reviens à la maison avant la fin de la saison des pluies", recipientName: "Jean-Baptiste Kamdem Nzeukou Fotso" });
+  const ipa = await RENDER.renderCertificatePng({ ...base, artistName: "Ɓàbá Ɗɛrè \u{1F3B5}", songTitle: "ŋgɔ ɓɛɓɛ \u{1F496}", recipientName: "ɓɛɓɛ ŋgɔ ɗɔ \u{1F600}" });
+  for (const b of [long, ipa]) { assert.ok(png(b)); const m = await sharp(b).metadata(); assert.deepEqual([m.width, m.height], [1080, 1080]); }
   assert.ok(Date.now() - started < 20_000, "no slow network fallback");
 });
 
 // ------------------------------------------------------------------ 7. adding it to the existing delivery email
-const BASE_HTML = '<!doctype html><html lang="en"><body><table><tr><td>Your music purchase is ready!</td></tr><tr><td><a href="https://ringoconnectltd.com/api/music/delivery/TOKEN/t1">Download</a></td></tr><tr><td style="border-top:1px solid #E5E7EB;"></td></tr><tr><td style="padding:16px 28px 22px;">Thank you for supporting independent artists through Ringo Connect.</td></tr></table></body></html>';
+const BASE_HTML = '<!doctype html><html lang="en"><body><table><tr><td>Your music purchase is ready!</td></tr><tr><td><a href="https://ringoconnectltd.com/api/music/delivery/TOKEN/t1">Download</a></td></tr><tr><td style="border-top:1px solid #E5E7EB;"></td></tr><tr><td style="padding:16px 28px 22px;">Thank you for supporting artists through Ringo Connect.</td></tr></table></body></html>';
 const mp3 = Buffer.from("ID3-MP3-BYTES");
 const sendInput = (over = {}) => ({ to: "buyer@example.com", subject: "Your music purchase is ready — Midnight Drive", html: BASE_HTML, replyTo: "artist@example.com", attachments: [{ filename: "Aya Nova - Midnight Drive.mp3", content: mp3 }], idempotencyKey: "music-delivery-row1-v1", orderId: ORDER, ...over });
-const facts = (over = {}) => ({ orderId: ORDER, songId: "t1", songTitle: "Midnight Drive", artistName: "Aya Nova", copies: 3, tier: "vip", supporterName: "Ngozi", ...over });
+const facts = (over = {}) => ({ orderId: ORDER, songId: "t1", songTitle: "Midnight Drive", artistName: "Aya Nova", copies: 3, tier: "vip", recipientName: "Ngozi", ...over });
 const fakeDeps = (list, over = {}) => {
   const rendered = [];
   return {
     rendered,
     loadFacts: async () => list,
-    render: async (i) => { rendered.push(i); return Buffer.from(`PNG:${i.songTitle}:${i.copies}:${i.tier}:${i.supporterName}`); },
+    render: async (i) => { rendered.push(i); return Buffer.from(`PNG:${i.songTitle}:${i.copies}:${i.tier}:${i.recipientName}`); },
     ...over,
   };
 };
@@ -321,7 +421,7 @@ await test("email: the certificate is ADDED: MP3 first and untouched, the PNG af
   assert.ok(out.html.includes("Thank you for purchasing Midnight Drive from Aya Nova."));
   assert.ok(out.html.includes("Your support helps keep music alive."));
   assert.ok(out.html.includes("We appreciate you being part of this journey."));
-  assert.ok(out.html.indexOf("Midnight Drive from Aya Nova") < out.html.indexOf("Thank you for supporting independent artists"), "the message sits above the existing sign-off");
+  assert.ok(out.html.indexOf("Midnight Drive from Aya Nova") < out.html.indexOf("Thank you for supporting artists"), "the message sits above the existing sign-off");
   assert.ok(out.html.startsWith(BASE_HTML.slice(0, BASE_HTML.indexOf('<tr><td style="border-top'))), "everything before the insertion point is byte-identical");
   assert.ok(out.html.endsWith(BASE_HTML.slice(BASE_HTML.lastIndexOf('<tr><td style="border-top'))), "everything after it is byte-identical");
   assert.equal(input.attachments.length, 1, "the caller's input was not mutated");
@@ -397,7 +497,7 @@ function deliveryRun({ status = "paid", overrides = {}, dbSeed = seed(), dbHooks
 }
 const certOk = {}; // real attach module
 const certBroken = { "@/lib/music/certificate/attach": () => { throw new Error("module failed to load"); } };
-const certRenderBroken = { "@/lib/music/certificate/render": { renderCertificatePng: async () => { throw new Error("renderer crashed"); }, CERTIFICATE_WIDTH: 1920, CERTIFICATE_HEIGHT: 1080 } };
+const certRenderBroken = { "@/lib/music/certificate/render": { renderCertificatePng: async () => { throw new Error("renderer crashed"); }, CERTIFICATE_WIDTH: 1080, CERTIFICATE_HEIGHT: 1080 } };
 await test("engine + real send(): a verified purchase is delivered as before PLUS the certificate (MP3, secure links, subject and recipient identical to the no-certificate email)", async () => {
   const baseline = deliveryRun({ overrides: certBroken });
   assert.equal(await baseline.engine.processDelivery(baseline.deps, ORDER), "sent");
@@ -416,7 +516,7 @@ await test("engine + real send(): a verified purchase is delivered as before PLU
   assert.ok(B.idempotencyKey.startsWith(A.idempotencyKey), "same send, key only suffixed");
   assert.equal(withCert.log.completed.length, 1); assert.equal(baseline.log.completed.length, 1);
 });
-await test("production wiring end to end: database facts -> Next's own renderer -> landscape PNG attached to the existing delivery email (MP3, secure link and subject intact); NO image is downloaded", async () => {
+await test("production wiring end to end: database facts -> Next's own renderer -> square PNG attached to the existing delivery email (MP3, secure link and subject intact); NO image is downloaded", async () => {
   const asked = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url) => { asked.push(String(url)); throw new Error("no network access is expected"); };
@@ -429,7 +529,7 @@ await test("production wiring end to end: database facts -> Next's own renderer 
     assert.equal(m.attachments[0].content.toString(), "REAL-MP3-BYTES", "the MP3 attachment is first and untouched");
     const certs = m.attachments.slice(1);
     assert.equal(certs.length, 2);
-    for (const c of certs) { const meta = await sharp(c.content).metadata(); assert.deepEqual([meta.format, meta.width, meta.height], ["png", 1920, 1080], c.filename); }
+    for (const c of certs) { const meta = await sharp(c.content).metadata(); assert.deepEqual([meta.format, meta.width, meta.height], ["png", 1080, 1080], c.filename); }
     assert.ok(m.html.includes("/api/music/delivery/") && m.subject.startsWith("Your music purchase is ready"), "secure link and the existing subject intact");
     assert.equal(run.log.completed.length, 1);
   } finally {
@@ -468,72 +568,48 @@ await test("engine + real send(): a duplicate webhook / retry rebuilds the ident
   assert.match(one.sent[0].idempotencyKey, /-c[0-9a-f]{12}$/);
 });
 
-// ------------------------------------------------------------------ 9. the name endpoint
-const UUID_A = "44444444-4444-4444-8444-444444444444";
-function routeRun({ allow = true, failUpdate } = {}) {
-  const db = makeDb({ music_orders: [{ id: UUID_A, supporter_name: null }] }, { fail: failUpdate });
-  const ld = makeLoader({
-    "@/lib/supabase/server": { createAdminClient: () => db.client },
-    "@/lib/music/access/http": { authorizeRequest: async () => ({ ok: allow, via: allow ? "key" : "none", grant: null }), PRIVATE_HEADERS: { "Cache-Control": "private, no-store" } },
-    "next/server": { NextResponse: { json: (body, init) => ({ body, status: init?.status ?? 200, headers: init?.headers }) } },
-  });
-  return { db, POST: ld.load("app/api/music/orders/[id]/supporter-name/route.ts").POST };
-}
-const post = (body, id = UUID_A) => [new Request(`http://x/api/music/orders/${id}/supporter-name`, { method: "POST", body: JSON.stringify(body) }), { params: { id } }];
-await test("endpoint: needs the order's access key; a wrong key / unknown order / bad id all answer the same 404 and write nothing", async () => {
-  const denied = routeRun({ allow: false });
-  assert.equal((await denied.POST(...post({ name: "Ann" }))).status, 404);
-  assert.equal((await routeRun().POST(...post({ name: "Ann" }, "not-a-uuid"))).status, 404);
-  assert.ok(denied.db.calls.every((c) => c.mode !== "update"), "no write for an unauthorised caller");
-  assert.equal(denied.db.tables.music_orders[0].supporter_name, null);
-});
-await test("endpoint: saves a cleaned name, blank = anonymous (NULL), rejects over-long input, writes only supporter_name", async () => {
-  const r = routeRun();
-  const ok = await r.POST(...post({ name: "  Ngozi   Adebayo " }));
-  assert.equal(ok.status, 200); assert.equal(r.db.tables.music_orders[0].supporter_name, "Ngozi Adebayo");
-  assert.deepEqual(Object.keys(r.db.tables.music_orders[0]).sort(), ["id", "supporter_name"], "nothing else on the order changed");
-  assert.equal((await r.POST(...post({ name: "" }))).status, 200); assert.equal(r.db.tables.music_orders[0].supporter_name, null, "blank = anonymous");
-  assert.equal((await r.POST(...post({ name: "x".repeat(41) }))).status, 400);
-  assert.equal((await r.POST(...post({ other: 1 }))).status, 400);
-  assert.equal((await r.POST(...post({ name: 5 }))).status, 400);
-  assert.equal(r.db.tables.music_orders[0].supporter_name, null, "refused requests wrote nothing");
-  assert.equal((await r.POST(...post({ name: "<b>Ann</b> \u{1F600}" }))).body.name, "bAnn/b", "no markup, no emoji");
-});
-await test("endpoint: before the migration is applied it says so (503) and the order is untouched; it is never part of checkout, payment or delivery", async () => {
-  const r = routeRun({ failUpdate: ({ mode }) => (mode === "update" ? { code: "42703", message: 'column "supporter_name" of relation "music_orders" does not exist' } : null) });
-  const res = await r.POST(...post({ name: "Ann" }));
-  assert.equal(res.status, 503); assert.equal(res.body.code, "unavailable");
-  const src = read("src/app/api/music/orders/[id]/supporter-name/route.ts");
-  assert.ok(!/payment|fapshi|delivery|sendEmail|music_order_items|music_delivery_emails/i.test(src.replace(/^\s*\/\/.*$/gm, "")), "the route touches nothing of payment or delivery");
+// ------------------------------------------------------------------ 9. the retired certificate-name override
+await test("retired: there is no certificate-name endpoint, field or code reference; the checkout name is the only name source (the old never-applied migration file stays, inert and unreferenced)", () => {
+  assert.equal(fs.existsSync(path.join(REPO, "src/app/api/music/orders/[id]/supporter-name")), false, "the endpoint is gone");
+  const mig = read("supabase/migrations/2027-01-20_music_supporter_name.sql");
+  assert.match(mig.slice(0, mig.indexOf("\n")), /PROPOSED, NOT APPLIED/, "append-only history: the file is untouched and still marked not applied");
+  const walk = (dir) => fs.readdirSync(path.join(REPO, dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+  for (const f of [...walk("src/lib/music/certificate"), ...walk("src/app/api/music"), ...walk("src/components/music")].filter((f) => /\.(ts|tsx)$/.test(f))) {
+    assert.ok(!/supporter_name|supporter-name|supporterName|SupporterName/.test(read(f)), `${f}: no reference to the old certificate-name override`);
+  }
+  assert.ok(!/supporter_name|certificate\.name/.test(JSON.stringify(Object.keys(T.en.music.certificate))), "no certificate-name field text");
 });
 
-// ------------------------------------------------------------------ 10. the optional checkout field
-await test("checkout: 'Name for Appreciation Certificate' is an OPTIONAL field (EN + FR), never required, 40 characters, separate from the contact details", () => {
-  for (const [locale, label, placeholder] of [["en", "Name for Appreciation Certificate", "Enter your preferred name."], ["fr", "Nom pour le certificat de remerciement", "Saisissez le nom de votre choix."]]) {
+// ------------------------------------------------------------------ 10. one name, entered once, in the normal checkout
+await test("checkout: the song checkout asks for the name ONCE (the normal required name field); there is no second 'name for the certificate' field, in either language", () => {
+  for (const locale of ["en", "fr"]) {
     const ld = makeLoader({
       "@/components/LanguageProvider": { useLanguage: () => ({ locale, t: T[locale] }) },
       "lucide-react": new Proxy({}, { get: (_, n) => (p) => React.createElement("svg", { "data-i": String(n) }) }),
     });
     const C = ld.load("components/music/MusicSongCheckout.tsx").default;
-    const html = renderToStaticMarkup(React.createElement(C, { song: { name: "S", artist: "A", image: null, unitPrice: 1500 }, currency: "XAF", quantity: 1, onQuantity() {}, name: "", phone: "", email: "", payPhone: "", supporterName: "", medium: "mobile money", onChange() {}, onMedium() {}, submitting: false, error: "", onSubmit() {}, onBack() {}, accent: "#F2B705" })).replace(/&#x27;/g, "'");
-    assert.ok(html.includes(label), `${locale} label`); assert.ok(html.includes(`placeholder="${placeholder}"`), `${locale} placeholder`);
-    const input = html.match(new RegExp(`<input[^>]*placeholder="${placeholder.replace(/[.]/g, "\\.")}"[^>]*>`))[0];
-    assert.ok(!/\brequired\b/.test(input), "never required"); assert.match(input, /maxLength="40"/);
-    assert.ok(html.indexOf("Full name") >= 0 || html.indexOf("Nom complet") >= 0);
-    assert.ok(html.indexOf(label) > html.search(/type="email"/), "after the (required) delivery email");
-    assert.match(html, /type="email"[^>]*required|required=""[^>]*type="email"/, "the delivery email is still required");
+    const html = renderToStaticMarkup(React.createElement(C, { song: { name: "S", artist: "A", image: null, unitPrice: 1500 }, currency: "XAF", quantity: 1, onQuantity() {}, name: "", phone: "", email: "", payPhone: "", medium: "mobile money", onChange() {}, onMedium() {}, submitting: false, error: "", onSubmit() {}, onBack() {}, accent: "#F2B705" }));
+    assert.ok(/autoComplete="name"/.test(html), `${locale}: the normal name field is there`);
+    assert.equal((html.match(/<input/g) || []).length, 4 + 0, `${locale}: name, phone, email, payment number only (${(html.match(/<input/g) || []).length} inputs)`);
+    assert.ok(!/Appreciation|certificat/i.test(html), `${locale}: no certificate-name field`);
   }
 });
-await test("checkout: the name is sent AFTER the order exists, fire-and-forget, only for the song checkout, with the order's own access key, and never as part of the order request", () => {
+await test("data flow: the checkout name is sent as customer_name, stored on the order, read back by the certificate loader for THAT order, and drawn as the recipient", async () => {
   const store = read("src/components/music/MusicStorePage.tsx");
-  const i = store.indexOf("`/api/music/orders/${data.id}/supporter-name`");
-  assert.ok(i > store.indexOf('fetch("/api/music/orders"') && i < store.indexOf("startMobileMoneyPayment(data.id)"), "after order creation, before the payment starts");
-  const call = store.slice(store.lastIndexOf("void fetch", i), store.indexOf(".catch(() => {});", i) + 20);
-  assert.match(call, /^void fetch/); assert.match(call, /"x-order-key": data\.access_key/); assert.match(call, /\.catch\(\(\) => \{\}\)/); assert.ok(!/await/.test(call), "not awaited");
-  const guard = store.slice(store.lastIndexOf("if (", i), i);
-  assert.match(guard, /supporterName\.trim\(\) && cart\.length === 1 && cart\[0\]\.itemType === "song"/);
-  const orderBody = store.slice(store.indexOf('fetch("/api/music/orders"'), store.indexOf("const data = await res.json();"));
-  assert.ok(!/supporter/i.test(orderBody), "the order request itself is unchanged");
+  assert.match(store.slice(store.indexOf('fetch("/api/music/orders"'), store.indexOf("const data = await res.json();")), /customer_name: name/, "the checkout sends the entered name");
+  const route = read("src/app/api/music/orders/route.ts");
+  assert.match(route, /customer_name: customerName,/, "order creation persists it");
+  assert.match(read("src/lib/music/certificate/facts.ts"), /customer_name/, "the loader reads it");
+  // and the whole way through the real delivery engine: the attached PNG is exactly the certificate drawn for that name
+  const run = deliveryRun({ overrides: certOk });
+  assert.equal(await run.engine.processDelivery(run.deps, ORDER), "sent");
+  const certs = run.sent[0].attachments.slice(1);
+  const expected = await RENDER.renderCertificatePng({ locale: "en", artistName: "Aya Nova", songTitle: "Midnight Drive", copies: 3, tier: "vip", recipientName: "Marie-Claire Ngono" });
+  assert.equal(md5(certs[0].content), md5(expected), "the delivered certificate is drawn for the checkout name, at the verified level");
+  const anon = deliveryRun({ overrides: certOk, dbSeed: seed({ order: { customer_name: null } }) });
+  assert.equal(await anon.engine.processDelivery(anon.deps, ORDER), "sent");
+  assert.equal(md5(anon.sent[0].attachments[1].content), md5(await RENDER.renderCertificatePng({ locale: "en", artistName: "Aya Nova", songTitle: "Midnight Drive", copies: 3, tier: "vip", recipientName: null })), "no name = the anonymous certificate");
+  assert.notEqual(md5(certs[0].content), md5(anon.sent[0].attachments[1].content));
 });
 
 // ------------------------------------------------------------------ 11. the protected Music payment / delivery system is untouched
@@ -565,30 +641,14 @@ await test("protected: deps.ts changed ONLY inside send() (the single integratio
   assert.match(added, /await import\("@\/lib\/music\/certificate\/attach"\)/); assert.match(added, /catch \(err\)/);
   for (const keep of ["to: message.to", "subject: message.subject", "attachments: message.attachments", "idempotencyKey: message.idempotencyKey", 'emailType: "music_delivery"']) assert.ok(added.includes(keep), keep);
 });
-await test("protected: MusicStorePage.tsx and MusicSongCheckout.tsx only GAIN the optional-name lines (no existing checkout, payment or polling line is removed or changed)", () => {
-  for (const f of ["src/components/music/MusicStorePage.tsx", "src/components/music/MusicSongCheckout.tsx"]) {
-    const d = git(`diff -U0 ${BASE} -- ${f}`).split("\n").filter((l) => /^[-+]/.test(l) && !/^(---|\+\+\+)/.test(l));
-    const removed = d.filter((l) => l[0] === "-").map((l) => l.slice(1).trim());
-    const added = d.filter((l) => l[0] === "+").map((l) => l.slice(1).trim()).join("\n");
-    assert.ok(removed.every((l) => /Partial<\{ name: string; phone: string; email: string; payPhone: string \}>/.test(l)), `${f}: the only changed existing line is a prop type (${removed.join(" | ")})`);
-    assert.ok(/supporterName|supporter-name/.test(added), f);
-    assert.ok(!/fapshi|\/pay`|pay-status|isValidDeliveryEmail|placeOrder|startMobileMoneyPayment\(/.test(added.replace(/startMobileMoneyPayment\(data\.id\)/g, "")), `${f}: nothing about payment was added`);
-  }
+await test("protected: the checkout components (MusicStorePage.tsx, MusicSongCheckout.tsx) are identical to the starting revision: no checkout, order, payment or polling line was touched", () => {
+  assert.equal(git(`diff --name-only ${BASE} -- src/components/music/MusicStorePage.tsx src/components/music/MusicSongCheckout.tsx`).trim(), "");
 });
-await test("no new dependency, no config, no tsbuildinfo, and the only SQL is the one additive supporter_name migration (not applied) + its read-only verify", () => {
+await test("no new dependency, no config, no tsbuildinfo, and NO database change: this correction adds, edits or deletes no SQL file and no migration is needed or applied", () => {
   assert.equal(git(`diff --name-only ${BASE} -- package.json package-lock.json next.config.js next.config.mjs vercel.json tsconfig.tsbuildinfo`).trim(), "");
-  const m = read("supabase/migrations/2027-01-20_music_supporter_name.sql");
-  assert.match(m.split("\n")[0], /PROPOSED, NOT APPLIED\. FOR OWNER APPROVAL/);
-  const sql = m.replace(/^--.*$/gm, "");
-  assert.match(sql, /alter table public\.music_orders add column if not exists supporter_name text;/);
-  assert.match(sql, /check \(supporter_name is null or char_length\(supporter_name\) <= 40\)/);
-  assert.ok(!/\b(drop|delete|truncate|insert|update|grant|revoke)\b/i.test(sql.replace(/raise exception[^;]*;/g, "")), "additive only");
-  assert.ok(!/not null|default/i.test(sql.replace(/is_nullable[^)]*\)/g, "").replace(/raise exception[^;]*;/g, "").replace(/is null/gi, "")), "nullable, no default");
-  const v = read("supabase/support/2027-01-20_music_supporter_name.verify.sql").replace(/^--.*$/gm, "");
-  assert.ok(!/\b(insert|update|delete|drop|alter|create|truncate|grant|revoke)\b/i.test(v.replace(/'[^']*'/g, "''")), "verify is read-only");
-  const added = git(`diff --name-only --diff-filter=A ${BASE} -- supabase`).split("\n").filter(Boolean);
-  const untracked = git("ls-files --others --exclude-standard -- supabase").split("\n").filter(Boolean);
-  assert.deepEqual([...new Set([...added, ...untracked])].sort(), ["supabase/migrations/2027-01-20_music_supporter_name.sql", "supabase/support/2027-01-20_music_supporter_name.verify.sql"]);
+  assert.equal(git("diff --name-only HEAD -- supabase").trim(), "", "no tracked SQL file changed");
+  assert.equal(git("ls-files --others --exclude-standard -- supabase").trim(), "", "no new SQL file");
+  assert.ok(!/supporter_name/.test(read("src/lib/music/certificate/facts.ts")), "the loader reads no migration-dependent column");
 });
 
 console.log(`\nmusicCertificate: ${passed} passed, ${failures.length} failed`);

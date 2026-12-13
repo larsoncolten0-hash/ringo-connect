@@ -1,8 +1,6 @@
-// The "Name for Appreciation Certificate" (music_orders.supporter_name, supabase/migrations/2027-01-20_music_supporter_name.sql). Optional: blank means an anonymous certificate.
-// Pure. The buyer chooses it freely (real name, nickname...); it is never taken from the customer's contact details. It is cleaned here for storage AND again before it is drawn,
-// and it is limited to the characters the certificate fonts contain, so a stored value can never render as empty boxes or carry control / bidi characters.
-
-export const SUPPORTER_NAME_MAX = 40;
+// The name on the certificate is the buyer's own name from the normal song checkout (music_orders.customer_name). There is no separate certificate-name field, endpoint or column.
+// Pure. Whatever is stored is cleaned here before it is drawn, and limited to the characters the certificate fonts contain, so a stored value can never render as empty boxes or carry
+// control / bidi characters.
 
 // The code points the certificate can actually DRAW: the union of what the embedded fonts contain (Cormorant Garamond SemiBold, with Inter as the glyph fallback the renderer is given), measured from the
 // fonts themselves (src/assets/fonts/certificate/README.md; scripts/tests/musicCertificate.test.mjs re-reads the font files and fails if a range here is not really covered). It deliberately
@@ -17,30 +15,8 @@ export const hasGlyph = (cp: number): boolean => CERTIFICATE_GLYPH_RANGES.some((
 const DROP = new Set<number>([0xad, 0x3c, 0x3e]);
 const isSpace = (cp: number) => cp === 0x20 || cp === 0xa0 || cp === 0x2009;
 
-export type SupporterNameResult = { ok: true; value: string | null } | { ok: false; error: "too_long" | "invalid" };
-
 /**
- * Cleans a typed name. Characters the fonts cannot draw (emoji, other scripts, controls, zero-width and bidi marks) are removed, whitespace is collapsed, and an empty result means
- * "anonymous" (null). A name longer than 40 characters is REJECTED (never silently cut) so what is saved is what the buyer typed.
- */
-export function cleanSupporterName(input: unknown): SupporterNameResult {
-  if (input === null || input === undefined) return { ok: true, value: null };
-  if (typeof input !== "string") return { ok: false, error: "invalid" };
-  let out = "";
-  for (const ch of input.normalize("NFC")) {
-    const cp = ch.codePointAt(0)!;
-    if (isSpace(cp)) out += " ";
-    else if (DROP.has(cp) || cp < 0x20 || !hasGlyph(cp)) continue;
-    else out += ch;
-  }
-  const value = out.replace(/ +/g, " ").trim();
-  if (!value) return { ok: true, value: null };
-  if ([...value].length > SUPPORTER_NAME_MAX) return { ok: false, error: "too_long" };
-  return { ok: true, value };
-}
-
-/**
- * Any text the certificate draws (artist, song title, supporter name): only characters the fonts contain survive, so the renderer is never asked for a glyph it would have to look up elsewhere
+ * Any text the certificate draws (artist, song title, buyer name): only characters the fonts contain survive, so the renderer is never asked for a glyph it would have to look up elsewhere
  * (it would try to download an emoji or a fallback font from the network, which a certificate must never do). Whitespace is collapsed; an unusable string becomes "".
  */
 export function drawableText(input: unknown): string {
@@ -55,8 +31,18 @@ export function drawableText(input: unknown): string {
   return out.replace(/ +/g, " ").trim();
 }
 
-/** What to draw for a stored value: the cleaned name, or null (anonymous) if it is blank, unusable or too long. */
-export function displaySupporterName(stored: unknown): string | null {
-  const r = cleanSupporterName(stored);
-  return r.ok ? r.value : null;
+/** The longest checkout name drawn in full; a longer one is shortened at a word boundary by the renderer. */
+export const RECIPIENT_NAME_MAX = 60;
+
+/**
+ * The buyer's name as typed in the normal song checkout (music_orders.customer_name), made safe to draw: only characters the fonts contain survive. A value that is not really a name
+ * (an email address, a phone number, or nothing readable) is never drawn: it gives null, i.e. the anonymous certificate. Pure; the value comes from the stored order, never from a request.
+ */
+export function displayCheckoutName(stored: unknown): string | null {
+  const text = drawableText(stored);
+  if (!text || text.includes("@")) return null;
+  const letters = [...text].filter((c) => /\p{L}/u.test(c)).length;
+  const digits = [...text].filter((c) => /\d/.test(c)).length;
+  if (letters < 2 || digits >= letters) return null;
+  return text;
 }

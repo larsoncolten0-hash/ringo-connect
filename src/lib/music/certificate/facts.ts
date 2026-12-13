@@ -1,6 +1,6 @@
 import { normalizeDeliveryEmail } from "@/lib/music/delivery/email";
 import { supporterTier, type SupporterTier } from "./ranking";
-import { displaySupporterName } from "./name";
+import { displayCheckoutName } from "./name";
 
 // What an Appreciation Certificate may say, read ONLY from the database for a PAID order: nothing here comes from the browser. READ-ONLY: this module never writes, never touches payment
 // state, delivery rows, files or the order itself.
@@ -15,8 +15,9 @@ import { displaySupporterName } from "./name";
 //
 // WHO THE BUYER IS: the delivery email on the order (normalised: trimmed, lower-cased), within the same artist. It is server-held data, never a value the browser can supply for the ranking. It is the
 // right key because the certificate is delivered TO that address: matching on it can only ever tell the mailbox owner about their own purchases. Someone typing another person's address at checkout
-// receives nothing (the email goes to the address owner) and learns nothing. The phone number and the buyer's name are never read for this, and neither the address nor any other contact detail leaves this
-// module: the result carries only the song, the count and the level.
+// receives nothing (the email goes to the address owner) and learns nothing. The phone number and the name are never read for this, and neither the address nor any other contact detail leaves this
+// module: the result carries only the song, the count, the level and the recipient's display name. The display name is this order's own checkout name (customer_name), read only from the
+// order being delivered (never from the cumulative lookups below); the phone number is never read.
 
 export type CertificateFacts = {
   orderId: string;
@@ -26,7 +27,7 @@ export type CertificateFacts = {
   copies: number; // the buyer's verified cumulative copies of THIS song (all paid orders): what the level is based on, and what the certificate shows
   copiesThisOrder: number; // just this order, for reference
   tier: SupporterTier;
-  supporterName: string | null; // null = anonymous
+  recipientName: string | null; // who the certificate is presented to: the buyer's checkout name (music_orders.customer_name); null = anonymous
 };
 
 // Bounds the work (and the email size) for an unusually large order: the first songs in a stable order get a certificate.
@@ -34,7 +35,6 @@ export const MAX_CERTIFICATES_PER_ORDER = 6;
 
 type Db = { from: (table: string) => any };
 
-const missingColumn = (error: any) => !!error && (error.code === "42703" || /supporter_name/.test(String(error.message || "")));
 const NOT_COUNTED_STATUSES = new Set(["cancelled", "refunded"]);
 const countsAsSale = (row: { payment_status?: unknown; status?: unknown }) => row.payment_status === "paid" && !NOT_COUNTED_STATUSES.has(String(row.status ?? "").toLowerCase());
 const copiesOf = (quantity: unknown) => (Number.isFinite(Number(quantity)) ? Math.max(1, Math.floor(Number(quantity))) : 1);
@@ -85,15 +85,11 @@ async function cumulativeCopies(db: Db, order: { id: string; profile_id: string;
 
 /** Certificate facts for a paid order; [] for an unpaid / cancelled / unknown order or one with no song. Database errors propagate to the (guarded) caller. */
 export async function loadCertificateFacts(db: Db, orderId: string): Promise<CertificateFacts[]> {
-  let { data: order, error } = await db
+  const { data: order, error } = await db
     .from("music_orders")
-    .select("id, profile_id, payment_status, status, customer_email, supporter_name, profiles(name, username)")
+    .select("id, profile_id, payment_status, status, customer_email, customer_name, profiles(name, username)")
     .eq("id", orderId)
     .maybeSingle();
-  if (error && missingColumn(error)) {
-    // the supporter_name migration has not been applied yet: certificates still work, anonymously
-    ({ data: order, error } = await db.from("music_orders").select("id, profile_id, payment_status, status, customer_email, profiles(name, username)").eq("id", orderId).maybeSingle());
-  }
   if (error || !order) return [];
   // The payment must be recorded as paid by the existing server-side verification. (processDelivery already refuses an unpaid order before it sends anything; this is the same rule again.)
   if (!countsAsSale(order)) return [];
@@ -134,7 +130,8 @@ export async function loadCertificateFacts(db: Db, orderId: string): Promise<Cer
   const profile = Array.isArray(order.profiles) ? order.profiles[0] : order.profiles;
   const artistName = String(profile?.name || profile?.username || "").trim();
   if (!artistName) return [];
-  const supporterName = displaySupporterName((order as any).supporter_name ?? null);
+  // The recipient is the name the buyer typed in the normal song checkout, as stored on this verified order. Nothing else can set or override it.
+  const recipientName = displayCheckoutName((order as any).customer_name ?? null);
 
   const facts: CertificateFacts[] = [];
   for (const t of own) {
@@ -144,7 +141,7 @@ export async function loadCertificateFacts(db: Db, orderId: string): Promise<Cer
     const copies = Math.max(agg.copies, cumulative?.get(t.id) ?? 0);
     const tier = supporterTier(copies);
     if (!tier) continue;
-    facts.push({ orderId, songId: t.id, songTitle: String(t.title), artistName, copies, copiesThisOrder: agg.copies, tier, supporterName });
+    facts.push({ orderId, songId: t.id, songTitle: String(t.title), artistName, copies, copiesThisOrder: agg.copies, tier, recipientName });
   }
   // a stable order, so a retry builds the identical set of attachments
   const first = (id: string) => thisOrder.get(id)?.first ?? "";

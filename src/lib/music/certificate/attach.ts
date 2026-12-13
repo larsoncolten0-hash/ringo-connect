@@ -92,7 +92,7 @@ async function build(input: SendInput, deps: CertificateDeps): Promise<SendInput
         songTitle: fact.songTitle,
         copies: fact.copies,
         tier: fact.tier,
-        supporterName: fact.supporterName,
+        recipientName: fact.recipientName,
       });
       if (png.length > 0) made.push({ fact, png });
     } catch (err) {

@@ -89,7 +89,7 @@ export function makeDb(seed, hooks = {}) {
           if (forced) return res({ data: null, error: forced });
           const rows = (tables[name] || []).filter((r) => filters.every((f) => f(r)));
           if (mode === "update") { rows.forEach((r) => Object.assign(r, payload)); return res({ data: rows, error: null }); }
-          const out = rows.map((r) => (columns.includes("supporter_name") || !("supporter_name" in r) ? r : Object.fromEntries(Object.entries(r).filter(([k]) => k !== "supporter_name"))));
+          const out = rows;
           res({ data: one ? out[0] ?? null : out, error: null });
         } catch (e) { rej?.(e); }
       },

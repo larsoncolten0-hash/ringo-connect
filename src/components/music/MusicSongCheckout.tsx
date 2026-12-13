@@ -24,9 +24,8 @@ export interface MusicSongCheckoutProps {
   phone: string;
   email: string;
   payPhone: string;
-  supporterName: string;
   medium: "mobile money" | "orange money";
-  onChange: (patch: Partial<{ name: string; phone: string; email: string; payPhone: string; supporterName: string }>) => void;
+  onChange: (patch: Partial<{ name: string; phone: string; email: string; payPhone: string }>) => void;
   onMedium: (m: "mobile money" | "orange money") => void;
   submitting: boolean;
   error: string;
@@ -132,10 +131,6 @@ export default function MusicSongCheckout(p: MusicSongCheckoutProps) {
             {/* Required: the song is emailed here (the server enforces the same rule). */}
             <FieldShell label={m.emailLabelRequired}>
               <input value={p.email} onChange={(e) => p.onChange({ email: e.target.value })} placeholder={m.emailPlaceholder} inputMode="email" type="email" autoComplete="email" required disabled={p.submitting} className={inputCls} style={inputStyle} />
-            </FieldShell>
-            {/* Optional: the name printed on the appreciation certificate that comes with the song. Left empty = an anonymous certificate. Never required, never the buyer's contact details. */}
-            <FieldShell label={m.certificate.nameLabel} hint={m.certificate.nameHint} optional={c.emailOptional}>
-              <input value={p.supporterName} onChange={(e) => p.onChange({ supporterName: e.target.value })} placeholder={m.certificate.namePlaceholder} maxLength={40} autoComplete="off" disabled={p.submitting} className={inputCls} style={inputStyle} />
             </FieldShell>
           </section>
 
