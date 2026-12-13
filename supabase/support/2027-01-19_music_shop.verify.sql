@@ -23,8 +23,8 @@ checks(label, expect, actual) as (
                   and src like '%quantity_exceeds_max%' and src like '%pg_advisory_xact_lock%' and src like '%is_demo%' and src like '%published%')::text from fn)
   union all select '04 create_product_order is security definer with search_path = public, pg_temp', 'true',
          (select (secdef and cfg @> array['search_path=public, pg_temp'])::text from fn)
-  union all select '05 create_product_order is executable by no API role (0 expected: public, anon, authenticated)', '0',
-         (select count(*)::text from unnest(array['public', 'anon', 'authenticated']) r where has_function_privilege(r, 'public.create_product_order(uuid,uuid,integer,uuid,text,text,text,text,integer)', 'execute'))
+  union all select '05 create_product_order is executable by no API role (0 expected: anon, authenticated; this also detects a privilege inherited from PUBLIC)', '0',
+         (select count(*)::text from unnest(array['anon', 'authenticated']) r where has_function_privilege(r, 'public.create_product_order(uuid,uuid,integer,uuid,text,text,text,text,integer)', 'execute'))
   union all select '06 create_product_order is executable by service_role', 'true',
          (select has_function_privilege('service_role', 'public.create_product_order(uuid,uuid,integer,uuid,text,text,text,text,integer)', 'execute')::text)
   -- Music merchandise order eligibility (what can be checked without creating an order)
@@ -42,7 +42,7 @@ checks(label, expect, actual) as (
   union all select '12 it does not name any other category (restaurant, events, beauty, professional services, other)', 'true',
          (select (def not like '%restaurant_food%' and def not like '%events_experiences%' and def not like '%beauty_wellness%' and def not like '%professional_services%' and def not like '%''other''%')::text from inv)
   union all select '13 inv_start_tracking is executable by no API role (0 expected) and is security definer with a fixed search_path', '0|true',
-         (select (select count(*)::text from unnest(array['public', 'anon', 'authenticated']) r where has_function_privilege(r, 'public.inv_start_tracking(uuid,uuid,uuid,integer,integer,uuid)', 'execute')) || '|' || (select (secdef and cfg is not null)::text from inv))
+         (select (select count(*)::text from unnest(array['anon', 'authenticated']) r where has_function_privilege(r, 'public.inv_start_tracking(uuid,uuid,uuid,integer,integer,uuid)', 'execute')) || '|' || (select (secdef and cfg is not null)::text from inv))
   -- profiles.shop_name
   union all select '14 profiles.shop_name exists as nullable text with no default', 'true',
          (select coalesce((data_type = 'text' and is_nullable = 'YES' and column_default is null)::text, 'false') from information_schema.columns where table_schema = 'public' and table_name = 'profiles' and column_name = 'shop_name')

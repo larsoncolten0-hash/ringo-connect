@@ -9,6 +9,8 @@
 -- RLS is unchanged (the existing profiles policies already decide who can read or update a row).
 --
 -- Re-runnable. Rollback (only if no artist has set a name you want to keep): alter table public.profiles drop constraint if exists profiles_shop_name_len; alter table public.profiles drop column if exists shop_name;
+--
+-- HOW TO RUN: copy this whole file (open it in VS Code, Ctrl+A, Ctrl+C) into the Supabase SQL editor and run it ONCE as a single script. It is one transaction: if any check refuses, nothing is changed.
 
 begin;
 

@@ -11,6 +11,8 @@
 -- APPLY THIS BEFORE (or together with) deploying the application change, otherwise an artist who presses "Start tracking" gets category_not_enabled.
 -- ORDER: if 2027-01-15_church_inventory.sql is going to be applied too, apply THAT FIRST (it looks for the original line, which this file rewrites). This file works whether or not the church file was applied before it.
 -- Re-runnable. Rollback: re-apply the inv_start_tracking definition from 2026-12-04_inventory_stock_control.sql (and 2027-01-15_church_inventory.sql if it was applied).
+--
+-- HOW TO RUN: copy this whole file (open it in VS Code, Ctrl+A, Ctrl+C) into the Supabase SQL editor and run it ONCE as a single script. It is one transaction: if any check refuses, nothing is changed.
 
 begin;
 

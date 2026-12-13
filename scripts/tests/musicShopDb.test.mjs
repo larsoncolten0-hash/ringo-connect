@@ -67,7 +67,7 @@ const stock = async (db, p) => (await db.query(`select inventory_count c from pr
 
 {
   const before = await world(CURRENT_FN);
-  const after = await world(MIG1.slice(MIG1.indexOf("create or replace function create_product_order("), MIG1.indexOf("end $$;", MIG1.indexOf("create or replace function create_product_order(")) + 7));
+  const after = await world(MIG1.slice(MIG1.indexOf("create or replace function public.create_product_order("), MIG1.indexOf("end $$;", MIG1.indexOf("create or replace function public.create_product_order(")) + 7));
   // BEFORE: the refusal
   const b = await place(before, id(2), id(102));
   check("before: a Music profile is refused (music_profile_not_supported)", !b.ok && /music_profile_not_supported/.test(b.msg), JSON.stringify(b));
@@ -132,6 +132,36 @@ const stock = async (db, p) => (await db.query(`select inventory_count c from pr
   check("precondition: the repository original (as installed) is accepted and migrated", r.ok && !/music_profile_not_supported/.test(await prosrc(good)), JSON.stringify(r));
   check("precondition: a second run is a no-op (already migrated)", (await attempt(good)).ok);
 
+  // the production situation: the live function was applied from a CRLF file (raw 4933 chars = 4838 + 95 CRs) and the migration text may reach the SQL editor with either line ending
+  const toCrlf = (s) => s.replace(/\n/g, "\r\n");
+  const attemptSql = async (db, sql) => { try { await db.exec(sql); return { ok: true }; } catch (e) { await db.exec("rollback").catch(() => {}); return { ok: false, msg: String(e.message) }; } };
+  const liveLens = async (db) => (await db.query("select length(prosrc) raw, length(replace(prosrc, E'\\r', '')) norm from pg_proc where proname = 'create_product_order'")).rows[0];
+  for (const [label, live, mig] of [["live LF, migration LF", CURRENT_FN, MIG1], ["live CRLF, migration LF", toCrlf(CURRENT_FN), MIG1], ["live LF, migration CRLF", CURRENT_FN, toCrlf(MIG1)], ["live CRLF, migration CRLF (production + a Windows paste)", toCrlf(CURRENT_FN), toCrlf(MIG1)]]) {
+    const d = await ready(live);
+    const lens = await liveLens(d);
+    const r1 = await attemptSql(d, mig);
+    const r2 = await attemptSql(d, mig);
+    check(`line endings (${label}): live is ${lens.raw}/${lens.norm} chars; the migration applies and is a no-op the second time`, r1.ok && r2.ok && !/music_profile_not_supported/.test(await prosrc(d)), JSON.stringify({ lens, r1, r2 }));
+  }
+  const prod = await ready(toCrlf(CURRENT_FN));
+  const pl = await liveLens(prod);
+  check("test setup mirrors production exactly: 4933 raw characters, 4838 without CRs, 95 CRs", pl.raw === 4933 && pl.norm === 4838, JSON.stringify(pl));
+  await attemptSql(prod, toCrlf(MIG1));
+  const afterLen = (await prod.query("select length(replace(prosrc, E'\\r', '')) n, md5(replace(prosrc, E'\\r', '')) m from pg_proc where proname = 'create_product_order'")).rows[0];
+  check("after the migration the installed body is exactly the original minus the Music refusal (4655 chars, md5 2f6513664e0dfdabcaa0b2ee436382a0)", afterLen.n === 4655 && afterLen.m === "2f6513664e0dfdabcaa0b2ee436382a0", JSON.stringify(afterLen));
+  const grants = (await prod.query("select has_function_privilege('anon','create_product_order(uuid,uuid,int,uuid,text,text,text,text,int)','execute') a, has_function_privilege('authenticated','create_product_order(uuid,uuid,int,uuid,text,text,text,text,int)','execute') u, has_function_privilege('service_role','create_product_order(uuid,uuid,int,uuid,text,text,text,text,int)','execute') s, (select prosecdef from pg_proc where proname='create_product_order') d, (select proconfig from pg_proc where proname='create_product_order') c")).rows[0];
+  check("after the migration: security definer, search_path = public, pg_temp, service_role only", grants.d === true && JSON.stringify(grants.c) === JSON.stringify(["search_path=public, pg_temp"]) && grants.s === true && grants.a === false && grants.u === false, JSON.stringify(grants));
+
+  // a migration whose text was altered on the way into the SQL editor must be rolled back, not installed
+  const dash = String.fromCharCode(0x2014);
+  check("test setup: the migration contains the em dash of the original comment", MIG1.includes(dash));
+  for (const [label, altered] of [["the em dash replaced by a hyphen", MIG1.split(dash).join("-")], ["a character changed inside the new function", MIG1.replace("raise exception 'quantity_exceeds_max';", "raise exception 'quantity_exceeds_maxx';")], ["trailing spaces added to every line", MIG1.replace(/\n/g, "  \n")]]) {
+    const d = await ready(CURRENT_FN);
+    const before2 = await prosrc(d);
+    const r = await attemptSql(d, altered);
+    check(`altered paste (${label}): refused with a postcondition error and the live function is left exactly as it was`, !r.ok && /postcondition failed: the installed function is not the expected original minus the Music refusal/.test(r.msg) && (await prosrc(d)) === before2, JSON.stringify(r));
+  }
+
   // a production hotfix: one extra line in the body
   const hotfixed = CURRENT_FN.replace("if p_quantity is null or p_quantity < 1 then raise exception 'invalid_quantity'; end if;", "if p_quantity is null or p_quantity < 1 then raise exception 'invalid_quantity'; end if;\n  perform 1; -- hotfix");
   check("test setup: the hotfixed text really differs", hotfixed !== CURRENT_FN);
@@ -160,6 +190,24 @@ const stock = async (db, p) => (await db.query(`select inventory_count c from pr
   // CRLF-stored source (a file applied from a Windows editor) is still the same function
   const crlf = await ready(CURRENT_FN.replace(/\n/g, "\r\n"));
   check("precondition: the same function stored with Windows line endings is still accepted", (await attempt(crlf)).ok);
+
+  // a grant to PUBLIC (the default for functions) is caught through anon / authenticated, which inherit it
+  const viaPublic = await ready(CURRENT_FN, "grant execute on function create_product_order(uuid, uuid, int, uuid, text, text, text, text, int) to public;");
+  const vp = await attempt(viaPublic);
+  check("precondition: execute inherited from PUBLIC is detected through anon / authenticated -> raises, nothing changed", !vp.ok && /API role/.test(vp.msg) && /music_profile_not_supported/.test(await prosrc(viaPublic)), JSON.stringify(vp));
+  // the migration does not depend on the session search_path: the function is declared, revoked and granted in schema public whatever the session says
+  const where = async (db) => (await db.query("select n.nspname s, p.prosrc like '%music_profile_not_supported%' refusal from pg_proc p join pg_namespace n on n.oid = p.pronamespace where p.proname = 'create_product_order' order by 1")).rows;
+  const other = await ready(CURRENT_FN, "create schema other_schema;");
+  await other.exec("set search_path to other_schema, public");
+  const o = await attempt(other);
+  const rowsO = await where(other);
+  check("search_path: with another schema FIRST on the session search_path the migration still replaces public.create_product_order and creates nothing elsewhere", o.ok && rowsO.length === 1 && rowsO[0].s === "public" && rowsO[0].refusal === false, JSON.stringify({ o, rowsO }));
+  const priv2 = (await other.query("select has_function_privilege('anon','public.create_product_order(uuid,uuid,integer,uuid,text,text,text,text,integer)','execute') a, has_function_privilege('authenticated','public.create_product_order(uuid,uuid,integer,uuid,text,text,text,text,integer)','execute') u, has_function_privilege('service_role','public.create_product_order(uuid,uuid,integer,uuid,text,text,text,text,integer)','execute') s")).rows[0];
+  check("search_path: the grants landed on the public function (service_role only)", priv2.s === true && priv2.a === false && priv2.u === false, JSON.stringify(priv2));
+  const empty = await ready(CURRENT_FN);
+  await empty.exec("set search_path to pg_catalog");
+  const e = await attempt(empty);
+  check("search_path: even with public NOT on the session search_path at all the migration applies to public.create_product_order", e.ok && (await where(empty)).length === 1 && !/music_profile_not_supported/.test(await prosrc(empty)), JSON.stringify(e));
 
   // the verification SQL: all rows true after, the new-behaviour rows false before
   const VERIFY = read("supabase/support/2027-01-19_music_shop.verify.sql");

@@ -9,6 +9,7 @@ import vm from "vm";
 import assert from "assert";
 import { execSync } from "child_process";
 import { createRequire } from "module";
+import { createHash } from "crypto";
 import { fileURLToPath } from "url";
 
 const require = createRequire(import.meta.url);
@@ -20,6 +21,7 @@ const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const read = (rel) => fs.readFileSync(path.join(REPO, rel), "utf8").replace(/\r\n/g, "\n");
 const git = (args) => execSync(`git ${args}`, { cwd: REPO, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+const BASE = (() => { try { git("cat-file -e 3db263c"); return "3db263c"; } catch { return "HEAD"; } })(); // the revision this work started from
 
 let passed = 0;
 const failures = [];
@@ -27,17 +29,17 @@ const test = async (name, fn) => { try { await fn(); passed++; } catch (e) { fai
 
 // ------------------------------------------------------------------ 1. the Music payment and delivery system is untouched
 await test("protected Music payment / delivery / access / receipt / email files and migrations are not modified (compared with the starting revision)", () => {
-  const tracked = git("ls-files").split("\n").filter(Boolean);
+  const tracked = git(`ls-tree -r --name-only ${BASE}`).split("\n").filter(Boolean);
   const protectedRe = /^(src\/lib\/music\/|src\/app\/api\/music\/|src\/app\/api\/customer\/music|src\/app\/api\/cron\/music|src\/lib\/musicOrderPayment|src\/lib\/musicReceipt|src\/lib\/email\/(sendMusicOrderReceipt|provider)|src\/app\/m\/\[username\]\/receipt\/|src\/components\/music\/(MusicSongCheckout|ReceiptPageView|ReceiptLocked|MusicReceiptView)\.tsx|supabase\/migrations\/.*music)/;
   const files = tracked.filter((f) => protectedRe.test(f));
   assert.ok(files.length >= 40, `expected the protected set to be found (${files.length})`);
-  const changed = git(`status --short -uall -- ${files.map((f) => JSON.stringify(f)).join(" ")}`).split("\n").filter((l) => l.trim());
+  const changed = git(`status --short -uall -- ${files.map((f) => JSON.stringify(f)).join(" ")}`).split("\n").filter((l) => l.trim()); // uncommitted changes to them
   assert.deepEqual(changed, [], "no protected Music file is modified, added or deleted");
-  const committed = git(`diff --name-only HEAD -- ${files.map((f) => JSON.stringify(f)).join(" ")}`).split("\n").filter(Boolean);
+  const committed = git(`diff --name-only ${BASE} -- ${files.map((f) => JSON.stringify(f)).join(" ")}`).split("\n").filter(Boolean); // committed or not, against the starting revision
   assert.deepEqual(committed, []);
 });
 await test("the only Music Store file touched is MusicStorePage.tsx, and only for the merch entry point (songs, releases, tickets, support, checkout, polling and payment calls are the same)", () => {
-  const diff = git("diff -U0 HEAD -- src/components/music/MusicStorePage.tsx").split("\n").filter((l) => /^[-+]/.test(l) && !/^(---|\+\+\+)/.test(l));
+  const diff = git(`diff -U0 ${BASE} -- src/components/music/MusicStorePage.tsx`).split("\n").filter((l) => /^[-+]/.test(l) && !/^(---|\+\+\+)/.test(l));
   const removed = diff.filter((l) => l[0] === "-").join("\n");
   for (const keep of ["/api/music/orders", "pay-status", "isValidDeliveryEmail", "startMobileMoneyPayment", "access_key", "x-order-key", "orderKey"]) assert.ok(!removed.includes(keep), `${keep} was not removed`);
   const store = read("src/components/music/MusicStorePage.tsx");
@@ -51,18 +53,21 @@ await test("the only Music Store file touched is MusicStorePage.tsx, and only fo
 await test("migration 1: create_product_order() is a VERBATIM copy of the current function except the three-line music refusal", () => {
   const src = read("supabase/migrations/2026-11-14_digital_products_foundation.sql");
   const m = read("supabase/migrations/2027-01-19_music_shop_product_orders.sql");
-  const grab = (s) => { const a = s.indexOf("create or replace function create_product_order("); return s.slice(a, s.indexOf("end $$;", a) + 7); };
-  const before = grab(src), after = grab(m);
+  const grab = (s, head) => { const a = s.indexOf(head); assert.ok(a >= 0, head); return s.slice(a, s.indexOf("end $$;", a) + 7); };
+  const OLD_HEAD = "create or replace function create_product_order(", NEW_HEAD = "create or replace function public.create_product_order(";
+  const before = grab(src, OLD_HEAD), after = grab(m, NEW_HEAD);
   const block = "  if v_profile.category = 'music_entertainment' or 'music_entertainment' = any(coalesce(v_profile.categories, '{}')) then\n    raise exception 'music_profile_not_supported';\n  end if;\n";
   assert.equal(before.split(block).length, 2, "the block exists exactly once in the current definition");
-  assert.equal(after, before.replace(block, ""), "after == before minus that block, byte for byte");
+  assert.equal(after, before.replace(OLD_HEAD, NEW_HEAD).replace(block, ""), "after == before with the schema named in the declaration and minus that block, byte for byte");
+  assert.equal(m.split(OLD_HEAD).length, 1, "the declaration never relies on the session search_path (no unqualified create or replace function create_product_order)");
   assert.ok(!/music_profile_not_supported/.test(after));
   for (const gate of ["commerce_disabled", "payment_provider_unavailable", "profile_unavailable", "commerce_currency_unsupported", "too_many_open_orders", "insufficient_stock", "product_unavailable", "invalid_quantity", "quantity_exceeds_max", "pg_advisory_xact_lock", "security definer"]) assert.ok(after.includes(gate), `gate kept: ${gate}`);
-  assert.match(m, /revoke all on function create_product_order\(uuid, uuid, int, uuid, text, text, text, text, int\) from public, anon, authenticated;/);
-  assert.match(m, /grant execute on function create_product_order\(uuid, uuid, int, uuid, text, text, text, text, int\) to service_role;/);
+  assert.match(m, /revoke all on function public\.create_product_order\(uuid, uuid, int, uuid, text, text, text, text, int\) from public, anon, authenticated;/);
+  assert.match(m, /grant execute on function public\.create_product_order\(uuid, uuid, int, uuid, text, text, text, text, int\) to service_role;/);
+  assert.ok(!/(function|on function) create_product_order\(/.test(m.replace(/^--.*$/gm, "")), "no unqualified DDL on the function anywhere in the file");
   assert.ok(!/\bdrop\b|\bdelete\b|\btruncate\b|alter table/i.test(m.replace(/^--.*$/gm, "")), "no destructive statement");
   // nothing after the 2026-11-14 migration redefines it (so that IS the current definition)
-  const later = fs.readdirSync(path.join(REPO, "supabase/migrations")).filter((f) => f > "2026-11-14_digital_products_foundation.sql" && !f.startsWith("2027-01-19")).filter((f) => /create or replace function create_product_order\(/.test(read("supabase/migrations/" + f)));
+  const later = fs.readdirSync(path.join(REPO, "supabase/migrations")).filter((f) => f > "2026-11-14_digital_products_foundation.sql" && !f.startsWith("2027-01-19")).filter((f) => /create or replace function (public\.)?create_product_order\(/.test(read("supabase/migrations/" + f)));
   assert.deepEqual(later, [], "no later migration redefines create_product_order");
 });
 await test("migration 1 protects production: it compares the LIVE function with the repository original before replacing anything, and its documentation points at real files", () => {
@@ -71,12 +76,21 @@ await test("migration 1 protects production: it compares the LIVE function with 
   const a = src.indexOf("create or replace function create_product_order(");
   const fn = src.slice(a, src.indexOf("end $$;", a) + 7);
   const originalBody = fn.slice(fn.indexOf("as $$") + 5, fn.lastIndexOf("$$;"));
-  const embedded = m.slice(m.indexOf("$orig$") + 6, m.indexOf("$orig$", m.indexOf("$orig$") + 6));
-  assert.equal(embedded, originalBody, "the expected original embedded in the precondition is the repository's 2026-11-14 body, byte for byte");
+  const md5 = (t) => createHash("md5").update(t).digest("hex");
   const block = "  if v_profile.category = 'music_entertainment' or 'music_entertainment' = any(coalesce(v_profile.categories, '{}')) then\n    raise exception 'music_profile_not_supported';\n  end if;\n";
-  assert.equal(m.slice(m.indexOf("$blk$") + 5, m.indexOf("$blk$", m.indexOf("$blk$") + 5)), block, "the removed block is exactly the approved three lines");
-  assert.ok(m.indexOf("do $pre$") < m.indexOf("create or replace function create_product_order("), "the precondition runs before the replacement");
-  for (const need of ["differs from the repository original", "is not security definer", "search_path = public, pg_temp", "an API role can already execute", "service_role cannot execute", "already the migrated version", "Nothing was changed"]) assert.ok(m.includes(need), need);
+  const newBody = originalBody.replace(block, "");
+  assert.equal(originalBody.length, 4838, "the repository original is the 4838-character body production reported");
+  assert.equal(md5(originalBody), "db87ffc1c93e8f8e122e2b7a06e8d64f", "...with the md5 production reported (carriage returns removed)");
+  assert.ok(m.includes(`c_orig_md5 constant text := '${md5(originalBody)}'`) && m.includes(`c_orig_len constant int  := ${originalBody.length};`), "the precondition's expected fingerprint IS the repository original's");
+  assert.ok(m.includes(`c_new_md5  constant text := '${md5(newBody)}'`) && m.includes(`c_new_len  constant int  := ${newBody.length};`), "the migrated fingerprint IS the original minus the approved three lines");
+  assert.ok(m.includes(`md5(v_src) <> '${md5(newBody)}' or length(v_src) <> ${newBody.length}`), "the postcondition verifies what was installed against that fingerprint");
+  assert.ok(!/\$orig\$|\$blk\$/.test(m), "no pasted copy of the function is embedded for the live function to be compared with (it could pick up line endings or altered characters in a SQL editor)");
+  assert.ok(m.includes("replace(p.prosrc, E'\\r', '')") && !/replace\([^)]*E'\\n'/.test(m), "only carriage returns are normalised");
+  assert.ok(m.indexOf("do $pre$") < m.indexOf("create or replace function public.create_product_order("), "the precondition runs before the replacement");
+  const sqlOnly = (s) => s.replace(/^--.*$/gm, "");
+  assert.ok(!/has_function_privilege\(\s*'public'/i.test(sqlOnly(m)) && !/array\['public'/i.test(sqlOnly(read("supabase/support/2027-01-19_music_shop.verify.sql"))), "PUBLIC is never tested as an ordinary role: anon / authenticated also report a privilege inherited from PUBLIC");
+  assert.ok(/has_function_privilege\('anon', c_fn, 'execute'\) or has_function_privilege\('authenticated', c_fn, 'execute'\)/.test(m), "the precondition checks anon and authenticated");
+  for (const need of ["differs from the repository original", "is not security definer", "search_path = public, pg_temp", "can already execute create_product_order", "service_role cannot execute", "already the migrated version", "Nothing was changed"]) assert.ok(m.includes(need), need);
   assert.ok(!/musicShopMigrations/.test(m), "no reference to a test file that does not exist");
   for (const f of ["scripts/tests/musicShop.test.mjs", "scripts/tests/musicShopDb.test.mjs", "supabase/support/2027-01-19_music_shop.verify.sql"]) assert.ok(m.includes(f) || f.endsWith("verify.sql") && m.includes("2027-01-19_music_shop.verify.sql"), f);
   for (const f of ["musicShop.test.mjs", "musicShopDb.test.mjs"]) assert.ok(fs.existsSync(path.join(REPO, "scripts/tests", f)), `${f} exists`);
@@ -111,8 +125,8 @@ await test("all three migrations are marked NOT APPLIED / for owner approval and
     const m = read("supabase/migrations/" + f);
     assert.match(m.split("\n")[0], /PROPOSED, NOT APPLIED\. FOR OWNER APPROVAL/); assert.match(m, /begin;/); assert.match(m, /commit;/);
   }
-  const added = git("status --short -uall -- supabase").split("\n").filter((l) => l.trim());
-  assert.deepEqual(added.map((l) => l.slice(3).trim()).sort(), ["supabase/migrations/2027-01-19_music_shop_product_orders.sql", "supabase/migrations/2027-01-19b_music_shop_inventory.sql", "supabase/migrations/2027-01-19c_music_shop_name.sql", "supabase/support/2027-01-19_music_shop.verify.sql"]);
+  const changedSql = [...git(`diff --name-only ${BASE} -- supabase`).split("\n"), ...git("ls-files --others --exclude-standard -- supabase").split("\n")].map((l) => l.trim()).filter(Boolean);
+  assert.deepEqual([...new Set(changedSql)].sort(), ["supabase/migrations/2027-01-19_music_shop_product_orders.sql", "supabase/migrations/2027-01-19b_music_shop_inventory.sql", "supabase/migrations/2027-01-19c_music_shop_name.sql", "supabase/support/2027-01-19_music_shop.verify.sql"]);
 });
 
 // ------------------------------------------------------------------ 3. category access
