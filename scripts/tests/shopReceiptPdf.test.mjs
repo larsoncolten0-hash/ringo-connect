@@ -12,6 +12,7 @@ import { fileURLToPath } from "url";
 import { MUSIC_DELIVERY_FILES } from "./musicDeliveryFiles.mjs"; // MP3 email delivery for music purchases: its exact files are exempt
 import { MUSIC_SHOP_FILES } from "./musicShopFiles.mjs"; // artist independent shop: its exact files are exempt
 import { MUSIC_CERTIFICATE_FILES } from "./musicCertificateFiles.mjs"; // appreciation certificate: its exact files are exempt
+import { MUSIC_PROMO_FILES } from "./musicPromoFiles.mjs"; // Ringo Music Promo Studio: its exact files are exempt
 import { isPhase16ProtectedFile } from "./phase16Files.mjs"; // security remediation: the exact files (billing webhook / upgrade stub, package files, next-env.d.ts) it changes on purpose
 import { isPhase23Migration } from "./phase23Files.mjs"; // Watchdog V1: the one un-applied incident-table migration (exact path)
 import { isPhase21Migration } from "./phase21Files.mjs"; // Phase 6 security: the one un-applied payout-concurrency migration (exact path)
@@ -209,7 +210,7 @@ const receipt = (o = {}) => ({
   // Phase 5 approved exactly one page-level change under src/app/order/: a metadata-only noindex on the tracking page.
   // The exemption names that single file; the rest of src/app/order/ (and every other protected path) stays protected.
   const APPROVED_METADATA_ONLY = new Set(["src/app/order/[id]/page.tsx"]);
-  const hit = changed.filter((f) => !APPROVED_METADATA_ONLY.has(f.replace(/\\/g, "/")) && !isPhase16ProtectedFile(f) && !MUSIC_DELIVERY_FILES.has(f) && !MUSIC_SHOP_FILES.has(f) && !MUSIC_CERTIFICATE_FILES.has(f) && PROTECTED.some((p) => f.replace(/\\/g, "/").startsWith(p)));
+  const hit = changed.filter((f) => !APPROVED_METADATA_ONLY.has(f.replace(/\\/g, "/")) && !isPhase16ProtectedFile(f) && !MUSIC_DELIVERY_FILES.has(f) && !MUSIC_SHOP_FILES.has(f) && !MUSIC_CERTIFICATE_FILES.has(f) && !MUSIC_PROMO_FILES.has(f) && PROTECTED.some((p) => f.replace(/\\/g, "/").startsWith(p)));
   check("NO protected checkout / settlement / payment / protection / receipt-reader / email / music file is modified or added", hit.length === 0, hit.join(","));
   const migrations = changed.filter((f) => /^supabase\/migrations\//.test(f) && !isPhase17Migration(f) && !isPhase18Migration(f) && !isPhase21Migration(f) && !isPhase23Migration(f));
   eq("the only migration in the working tree is the Phase 3 one (Phase 1, Phase 2 and every earlier migration are untouched)", migrations, ["supabase/migrations/2026-12-03_debtors_reminders.sql"]);

@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { LayoutGrid, ClipboardList, TrendingUp, Users, Wallet } from "lucide-react";
+import { LayoutGrid, ClipboardList, TrendingUp, Users, Wallet, Megaphone } from "lucide-react";
 import { useLanguage } from "@/components/LanguageProvider";
 import SectionTabs from "@/components/dashboard/SectionTabs";
 
@@ -15,6 +15,7 @@ export default function MusicTabs() {
     { href: "/dashboard/music/sales", label: t.restaurant.salesTitle, icon: TrendingUp },
     { href: "/dashboard/music/customers", label: t.restaurant.customersTitle, icon: Users },
     { href: "/dashboard/music/earnings", label: t.music.earningsTab, icon: Wallet },
+    { href: "/dashboard/music/promotion", label: t.music.promo.tab, icon: Megaphone },
   ];
 
   const isActive = (href: string, exact?: boolean) => (exact ? pathname === href : pathname.startsWith(href));
