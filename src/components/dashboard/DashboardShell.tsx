@@ -5,7 +5,7 @@ import Image from "next/image";
 import BrandLogo from "@/components/BrandLogo";
 import { usePathname } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
-import { Church, Inbox, FileText, Boxes, FileBarChart, Contact, LayoutGrid, BarChart3, CreditCard, Handshake, ClipboardCheck, QrCode, UtensilsCrossed, Music2, CalendarCheck, Users, ExternalLink, Ticket, Nfc, UserCog, AlertTriangle, Info, Award, Gift, ShoppingBag, Megaphone, UsersRound, ReceiptText, BookOpen, House, Lock } from "lucide-react";
+import { Church, Inbox, FileText, Boxes, FileBarChart, Contact, LayoutGrid, BarChart3, CreditCard, Handshake, ClipboardCheck, QrCode, UtensilsCrossed, Music2, CalendarCheck, Users, ExternalLink, Ticket, Nfc, UserCog, AlertTriangle, Info, Award, Gift, ShoppingBag, Megaphone, UsersRound, ReceiptText, BookOpen, House, Lock, Palette } from "lucide-react";
 import ThemeToggle from "@/components/ThemeToggle";
 import ReferralPromoBanner from "@/components/dashboard/ReferralPromoBanner";
 import { referralPromoShowsOn } from "@/lib/referralPromo";
@@ -312,7 +312,12 @@ export default function DashboardShell({
             label: t.nav.musicSales,
             icon: Music2,
             core: false,
+            // Artwork Studio is its own entry below, so it must not also light up Music.
+            except: "/dashboard/music/promotion",
           },
+          // Artwork Studio (promotional flyers for the artist's songs): its own menu entry (it used to be a tab inside Music). Same route, same page, same
+          // access as Music itself (the Music layout and page re-check the profile); only the entry point moved.
+          { href: "/dashboard/music/promotion", label: t.nav.artworkStudio, icon: Palette, core: false },
         ]
       : []),
     // Its own section, not nested inside Music's editor — Events &
@@ -401,10 +406,10 @@ export default function DashboardShell({
   const mobileTabItems = listedItems.filter((item) => item.core);
   const moreMenuItems = listedItems.filter((item) => !item.core);
 
-  const isActive = (href: string, exact?: boolean) =>
-    exact ? pathname === href : pathname.startsWith(href);
+  const isActive = (href: string, exact?: boolean, except?: string) =>
+    exact ? pathname === href : pathname.startsWith(href) && !(except && pathname.startsWith(except));
 
-  const currentLabel = [...NAV_ITEMS].reverse().find(({ href, exact }) => isActive(href, exact))?.label;
+  const currentLabel = [...NAV_ITEMS].reverse().find(({ href, exact, except }) => isActive(href, exact, except))?.label;
 
   return (
     <div className="min-h-screen lg:grid lg:grid-cols-[264px_1fr]">
@@ -452,8 +457,8 @@ export default function DashboardShell({
             {t.nav.menu}
           </p>
           <nav className="flex flex-col gap-0.5" aria-label={t.nav.menu}>
-            {listedItems.map(({ href, label, icon: Icon, exact, locked, category }) => {
-              const active = isActive(href, exact);
+            {listedItems.map(({ href, label, icon: Icon, exact, except, locked, category }) => {
+              const active = isActive(href, exact, except);
               return (
                 <Link
                   key={href}
@@ -713,8 +718,8 @@ export default function DashboardShell({
           className="lg:hidden fixed bottom-3 inset-x-3 z-40 mx-auto flex max-w-[420px] items-center gap-0.5 rounded-[28px] border border-ringo-border/60 bg-ringo-surface/75 px-1.5 py-1.5 shadow-[0_10px_28px_-10px_rgba(15,23,42,0.2)] backdrop-blur-2xl"
           style={{ marginBottom: "env(safe-area-inset-bottom)" }}
         >
-          {mobileTabItems.map(({ href, label, icon: Icon, exact }) => {
-            const active = isActive(href, exact);
+          {mobileTabItems.map(({ href, label, icon: Icon, exact, except }) => {
+            const active = isActive(href, exact, except);
             return (
               // flex-1 + min-w-0: the 5 tabs share the dock's width equally
               // instead of each sizing to its label plus fixed padding, so

@@ -4444,6 +4444,7 @@ export const fr: Translations = {
       restaurant: "Restaurant",
       music: "Musique",
       musicSales: "Ventes",
+      artworkStudio: "Studio Artwork",
       tickets: "Billets",
       shop: "Boutique",
       documents: "Factures",

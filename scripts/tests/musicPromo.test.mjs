@@ -527,15 +527,18 @@ const dashLoader = (locale, pathname = "/dashboard/music/promotion") => makeLoad
   "next/navigation": { usePathname: () => pathname },
   "@/components/dashboard/SectionTabs": { __esModule: true, default: (p) => React.createElement("nav", null, p.tabs.map((x) => React.createElement("a", { key: x.href, href: x.href, "data-active": String(p.isActive(x.href, x.exact)) }, x.label))) },
 });
-await test("dashboard: the Music dashboard gains a Promotion tab (EN + FR) and every existing tab is unchanged", () => {
+await test("dashboard: Artwork Studio is its own main-menu entry (EN + FR), no longer a tab inside Music, and every other Music tab is unchanged", () => {
   for (const [locale, label] of [["en", "Promotion"], ["fr", "Promotion"]]) {
     const html = renderToStaticMarkup(React.createElement(dashLoader(locale).load("components/music/MusicTabs.tsx").default));
-    assert.ok(html.includes(`href="/dashboard/music/promotion"`) && html.includes(`>${label}<`), locale);
-    assert.match(html, /data-active="true"[^>]*>Promotion</, "active on its own page");
+    assert.ok(!html.includes("/dashboard/music/promotion") && !html.includes(`>${label}<`), `${locale}: the old Music tab is gone`);
     for (const href of ["/dashboard/music", "/dashboard/music/orders", "/dashboard/music/sales", "/dashboard/music/customers", "/dashboard/music/earnings"]) assert.ok(html.includes(`href="${href}"`), href);
   }
-  const diff = git(`diff -U0 ${BASE} -- src/components/music/MusicTabs.tsx`).split("\n").filter((l) => /^[-+]/.test(l) && !/^(---|\+\+\+)/.test(l));
-  assert.deepEqual(diff.filter((l) => l[0] === "-").map((l) => l.slice(1)).filter((l) => !/^import \{ LayoutGrid/.test(l)), [], "only the lucide import line is rewritten; no tab is removed or changed");
+  assert.equal(T.en.nav.artworkStudio, "Artwork Studio"); assert.equal(T.fr.nav.artworkStudio, "Studio Artwork");
+  const shell = read("src/components/dashboard/DashboardShell.tsx");
+  assert.match(shell, /href: "\/dashboard\/music\/promotion", label: t\.nav\.artworkStudio, icon: Palette, core: false/, "the shell lists Artwork Studio");
+  assert.ok(shell.indexOf('href: "/dashboard/music/promotion"') > shell.indexOf("isMusic && !organization?.isStaff"), "shown under the same condition as Music itself");
+  assert.match(shell, /except: "\/dashboard\/music\/promotion"/, "Music is not highlighted on the Promotion page");
+  assert.equal((shell.match(/\/dashboard\/music\/promotion"/g) || []).length, 2, "one entry only (plus the Music exclusion): no duplicate navigation");
 });
 await test("dashboard: the song list offers 'Create Promotional Flyer' for promotable songs and the plain reason for the others (EN + FR)", () => {
   const songs = [{ id: "a", title: "Midnight Drive", artist: "Aya Nova", cover: null, reason: null }, { id: "b", title: "Sunrise", artist: "Aya Nova", cover: "https://x/c.jpg", reason: "no_price" }];

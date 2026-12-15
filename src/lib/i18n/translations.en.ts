@@ -4593,6 +4593,7 @@ export const en = {
       // page). One destination, two labels depending on where it's
       // being linked from.
       musicSales: "Sales",
+      artworkStudio: "Artwork Studio",
       tickets: "Tickets",
       shop: "Shop",
       documents: "Invoices",
