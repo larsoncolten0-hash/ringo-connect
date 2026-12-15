@@ -1,6 +1,7 @@
 import { Webhook } from "svix";
 import { createAdminClient } from "@/lib/supabase/server";
 import { NextResponse } from "next/server";
+import { applyProviderEventToMusicDelivery } from "@/lib/music/delivery/providerEvents";
 
 // Resend's delivery-event webhook — PHASE 4 of the email deliverability
 // work. Configure this URL in the Resend dashboard (Webhooks → Add
@@ -117,6 +118,10 @@ export async function POST(request: Request) {
       // something this app's delivery log needs.
       break;
   }
+
+  // A music delivery email's outcome (bounce / failure / complaint) is connected back to its delivery, so it stops being
+  // invisible and the right follow-up happens (see src/lib/music/delivery/providerEvents.ts). Never affects the response.
+  await applyProviderEventToMusicDelivery(admin, messageId, { type: event?.type, bounceType: data.bounce?.type ?? null, reason: data.bounce?.message || data.failed?.reason || null });
 
   return NextResponse.json({ received: true });
 }

@@ -86,7 +86,7 @@ export function buildDeliveryStore(admin: Admin = createAdminClient()): Delivery
           sent_at: new Date().toISOString(),
           attachment_mode: result.mode,
           provider_message_id: result.messageId,
-          last_error: null,
+          last_error: result.note ?? null,
           claimed_at: null,
           updated_at: new Date().toISOString(),
         })
@@ -147,9 +147,18 @@ export function buildDeliveryStore(admin: Admin = createAdminClient()): Delivery
       }
       const seen = new Set<string>();
       const tracks: DeliveryTrack[] = [];
+      let unavailableTracks = 0;
       for (const t of ordered) {
         if (!t || seen.has(t.id)) continue;
-        if (t.profile_id !== order.profile_id || !t.protected_audio_path) continue;
+        if (t.profile_id !== order.profile_id) continue;
+        // Downloads on but no protected file: the fan paid for something that is not there (reported, not silently skipped).
+        if (!t.protected_audio_path) {
+          if (t.download_enabled !== false) {
+            seen.add(t.id);
+            unavailableTracks += 1;
+          }
+          continue;
+        }
         seen.add(t.id);
         tracks.push({
           id: t.id,
@@ -169,6 +178,7 @@ export function buildDeliveryStore(admin: Admin = createAdminClient()): Delivery
         replyTo: profile?.about_email || null,
         tracks,
         hasMusicItems,
+        unavailableTracks,
       } satisfies DeliveryOrder;
     },
 
@@ -191,6 +201,65 @@ export function buildDeliveryStore(admin: Admin = createAdminClient()): Delivery
       for (const r of [...(due.data || []), ...(stuck.data || []), ...(unverified.data || [])]) ids.add(r.order_id);
       return [...ids].slice(0, limit);
     },
+
+    // Paid song/release orders (last 30 days, newest first) that have no delivery row. PostgREST has no anti-join, so
+    // this reads a bounded window with the one-to-one embed and filters here.
+    async listPaidWithoutRow(limit) {
+      const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
+      const { data, error } = await db
+        .from("music_orders")
+        .select("id, status, music_delivery_emails(id), music_order_items(item_type)")
+        .eq("payment_status", "paid")
+        .gte("created_at", since)
+        .order("created_at", { ascending: false })
+        .limit(300);
+      warn("listPaidWithoutRow", error);
+      const ids: string[] = [];
+      for (const o of data || []) {
+        if (o.status === "cancelled" || o.status === "refunded") continue;
+        const hasRow = Array.isArray(o.music_delivery_emails) ? o.music_delivery_emails.length > 0 : !!o.music_delivery_emails;
+        if (hasRow) continue;
+        if (!(o.music_order_items || []).some((i: any) => i.item_type === "song" || i.item_type === "release")) continue;
+        ids.push(o.id);
+        if (ids.length >= limit) break;
+      }
+      return ids;
+    },
+
+    // Administrator restart: no cooldown, optional corrected address. Fenced on the status and attempt count it read, so
+    // a concurrent worker that claimed the row in between makes this a no-op instead of overwriting its result.
+    async adminRestart(orderId, newEmail) {
+      const { data: row } = await db.from("music_delivery_emails").select(COLUMNS).eq("order_id", orderId).maybeSingle();
+      if (!row || row.status === "sending") return null;
+      const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+      if (newEmail) patch.recipient_email = newEmail;
+      if (row.status === "awaiting_payment" || row.status === "pending") {
+        if (newEmail) {
+          const { error } = await db.from("music_delivery_emails").update(patch).eq("order_id", orderId).eq("status", row.status);
+          warn("adminRestart(address)", error);
+        }
+        return row as DeliveryRow;
+      }
+      const { data, error } = await db
+        .from("music_delivery_emails")
+        .update({
+          ...patch,
+          status: "pending",
+          attempts_floor: row.attempts,
+          next_attempt_at: new Date(Date.now() - 1000).toISOString(),
+          claimed_at: null,
+          token_version: row.token_version + 1,
+          token_hash: null,
+          token_expires_at: null,
+          last_error: null,
+        })
+        .eq("order_id", orderId)
+        .eq("status", row.status)
+        .eq("attempts", row.attempts)
+        .select(COLUMNS);
+      warn("adminRestart", error);
+      return Array.isArray(data) && data.length > 0 ? (data[0] as DeliveryRow) : null;
+    },
   };
 }
 
@@ -203,6 +272,7 @@ export function buildDeliveryDeps(admin: Admin = createAdminClient()): DeliveryD
   return {
     store: buildDeliveryStore(admin),
     now: () => new Date(),
+    random: () => Math.random(),
     tokenSecret: () => deliveryTokenSecret(),
     siteUrl: () => (process.env.NEXT_PUBLIC_SITE_URL || "https://ringoconnectltd.com").replace(/\/$/, ""),
 
@@ -213,6 +283,15 @@ export function buildDeliveryDeps(admin: Admin = createAdminClient()): DeliveryD
       if (error) return null;
       const size = Number((data || []).find((f: any) => f.name === name)?.metadata?.size);
       return Number.isFinite(size) && size > 0 ? size : null;
+    },
+
+    // Asked only when the listing could not give a size: is the object really there? Unknown (an error) is reported as an
+    // error, never as "missing", so the engine treats a storage hiccup as present.
+    async fileExists(path) {
+      const { dir, name } = splitPath(path);
+      const { data, error } = await admin.storage.from(BUCKET).list(dir, { limit: 100, search: name });
+      if (error) throw new Error(error.message);
+      return (data || []).some((f: any) => f.name === name);
     },
 
     // The ORIGINAL file from the private bucket, fetched server-side with the service role. No URL — public or

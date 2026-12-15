@@ -72,6 +72,9 @@ export interface SendEmailResult {
   ok: boolean;
   providerMessageId?: string;
   error?: string;
+  // The provider's HTTP status when it answered with an error (absent for a network failure). Lets a caller tell a
+  // permanent rejection (400/422) from a temporary one (429/5xx) without parsing the message text.
+  status?: number;
 }
 
 // Accepts COMMUNITY_EMAIL_FROM as a legacy alias for RESEND_FROM_EMAIL —
@@ -236,7 +239,7 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
       }
 
       const body = await res.json().catch(() => null);
-      result = { ok: false, error: body?.message || `provider_error_${res.status}` };
+      result = { ok: false, error: body?.message || `provider_error_${res.status}`, status: res.status };
       const retryable = res.status === 429 || res.status >= 500;
       if (!retryable || attempt === MAX_ATTEMPTS) break;
     } catch (err: any) {

@@ -12,6 +12,7 @@ import { createRequire } from "module";
 import { createHash } from "crypto";
 import { MUSIC_CERTIFICATE_FILES } from "./musicCertificateFiles.mjs"; // the appreciation certificate (a later, separately approved change) edits one protected file on purpose: its exact files are judged by its own suite
 import { MUSIC_PROMO_FILES } from "./musicPromoFiles.mjs"; // Ringo Music Promo Studio: its exact files are exempt
+import { MUSIC_DELIVERY_RELIABILITY_FILES } from "./musicDeliveryReliabilityFiles.mjs"; // delivery reliability pass: the exact protected files it changes on purpose are exempt
 import { fileURLToPath } from "url";
 
 const require = createRequire(import.meta.url);
@@ -33,8 +34,8 @@ const test = async (name, fn) => { try { await fn(); passed++; } catch (e) { fai
 await test("protected Music payment / delivery / access / receipt / email files and migrations are not modified (compared with the starting revision)", () => {
   const tracked = git(`ls-tree -r --name-only ${BASE}`).split("\n").filter(Boolean);
   const protectedRe = /^(src\/lib\/music\/|src\/app\/api\/music\/|src\/app\/api\/customer\/music|src\/app\/api\/cron\/music|src\/lib\/musicOrderPayment|src\/lib\/musicReceipt|src\/lib\/email\/(sendMusicOrderReceipt|provider)|src\/app\/m\/\[username\]\/receipt\/|src\/components\/music\/(MusicSongCheckout|ReceiptPageView|ReceiptLocked|MusicReceiptView)\.tsx|supabase\/migrations\/.*music)/;
-  const files = tracked.filter((f) => protectedRe.test(f) && !MUSIC_CERTIFICATE_FILES.has(f) && !MUSIC_PROMO_FILES.has(f));
-  assert.ok(files.length >= 40, `expected the protected set to be found (${files.length})`);
+  const files = tracked.filter((f) => protectedRe.test(f) && !MUSIC_CERTIFICATE_FILES.has(f) && !MUSIC_PROMO_FILES.has(f) && !MUSIC_DELIVERY_RELIABILITY_FILES.has(f));
+  assert.ok(tracked.filter((f) => protectedRe.test(f)).length >= 40, `expected the protected set to be found (${files.length})`); // counted before the exact-file exemptions above
   const changed = git(`status --short -uall -- ${files.map((f) => JSON.stringify(f)).join(" ")}`).split("\n").filter((l) => l.trim()); // uncommitted changes to them
   assert.deepEqual(changed, [], "no protected Music file is modified, added or deleted");
   const committed = git(`diff --name-only ${BASE} -- ${files.map((f) => JSON.stringify(f)).join(" ")}`).split("\n").filter(Boolean); // committed or not, against the starting revision

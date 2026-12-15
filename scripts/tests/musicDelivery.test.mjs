@@ -279,7 +279,7 @@ check("budget: mode labels", Pl.attachmentModeFor(2, 2) === "attached" && Pl.att
   w.sendResult = () => ({ ok: false, error: "provider_error_503" });
   check("provider outage: first attempt fails", (await E.processDelivery(w.deps, ORDER)) === "failed");
   let row = await w.store.getRow(ORDER);
-  check("provider outage: row is 'failed' with the error and a future retry time", row.status === "failed" && row.last_error === "provider_error_503" && new Date(row.next_attempt_at) > w.clock);
+  check("provider outage: row is 'failed' with the error and a future retry time", row.status === "failed" && row.last_error === "temporary: provider_error_503" && new Date(row.next_attempt_at) > w.clock);
   check("provider outage: an immediate re-poll does not retry (backoff)", (await E.retryDelivery(w.deps, ORDER)) === "not_claimed" && w.sent.length === 1);
 
   advance(w, 2); // past the 1 minute backoff

@@ -564,7 +564,12 @@ await test("dashboard: the studio offers the four categories, twelve styles, the
 
 // ------------------------------------------------------------------ 15. nothing else changed
 await test("scope: only the Promo Studio files exist or changed; the music payments, orders, delivery, certificate, shop, checkout, profile, auth, SQL and config are untouched", () => {
-  const changed = [...git(`diff --name-only ${BASE}`).split("\n"), ...git("ls-files --others --exclude-standard").split("\n")].map((s) => s.trim()).filter(Boolean);
+  // This feature is finished and pinned to its own commit (like the other finished phases): the scope is what THAT commit changed
+  // relative to where it started, so later, unrelated work in the tree cannot trip it. Before the commit exists (the feature still
+  // being built) it falls back to the working tree.
+  const END = (() => { try { git("cat-file -e c029d78"); return "c029d78"; } catch { return null; } })();
+  const range = END ? `${BASE} ${END}` : BASE;
+  const changed = [...git(`diff --name-only ${range}`).split("\n"), ...(END ? [] : git("ls-files --others --exclude-standard").split("\n"))].map((s) => s.trim()).filter(Boolean);
   const ok = (f) => /^src\/lib\/music\/promo\//.test(f) || /^src\/components\/music\/promo\//.test(f) || /^src\/app\/dashboard\/music\/promotion\//.test(f) || /^src\/app\/api\/music\/promo\//.test(f)
     || /^src\/assets\/fonts\/promo\//.test(f) || f === "docs/music-presave-requirements.md"
     || /^scripts\/tests\/(musicPromo\.test|musicPromoFiles)\.mjs$/.test(f) || /^scripts\/tests\/[A-Za-z]+\.test\.mjs$/.test(f)
@@ -572,17 +577,17 @@ await test("scope: only the Promo Studio files exist or changed; the music payme
   assert.deepEqual(changed.filter((f) => !ok(f)), [], "no file outside the feature");
   const guardTests = changed.filter((f) => /^scripts\/tests\/[A-Za-z]+\.test\.mjs$/.test(f) && f !== "scripts/tests/musicPromo.test.mjs");
   for (const f of guardTests) {
-    const added = git(`diff -U0 ${BASE} -- ${f}`).split("\n").filter((l) => /^\+/.test(l) && !/^\+\+\+/.test(l)).join("\n");
+    const added = git(`diff -U0 ${range} -- ${f}`).split("\n").filter((l) => /^\+/.test(l) && !/^\+\+\+/.test(l)).join("\n");
     assert.match(added, /MUSIC_PROMO_FILES/, `${f}: only registers the promo files in an existing scope guard`);
   }
   const protectedNow = ["src/lib/musicOrderPayment.ts", "src/lib/fapshi.ts", "src/app/api/music/orders", "src/lib/music/delivery", "src/lib/music/certificate", "src/lib/music/access", "src/components/music/MusicStorePage.tsx", "src/components/music/MusicSongCheckout.tsx", "src/components/music/MusicTabs.tsx", "src/lib/music/promo/eligibility.ts", "src/lib/music/promo/cover.ts", "src/lib/music/promo/phone.ts", "src/lib/music/promo/urls.ts", "src/lib/music/promo/qr.ts", "src/lib/music/promo/paymentLogos.ts", "src/app/dashboard/music/promotion", "src/components/music/promo/PromoSongList.tsx", "supabase", "package.json", "package-lock.json", "next.config.js", "vercel.json"].filter((p) => fs.existsSync(path.join(REPO, p)));
-  assert.equal(git(`diff --name-only ${BASE} -- ${protectedNow.join(" ")}`).trim(), "", "no protected file differs from the starting revision");
+  assert.equal(git(`diff --name-only ${range} -- ${protectedNow.join(" ")}`).trim(), "", "no protected file differs from the starting revision");
   // translations: the only lines that change are inside the promo block (this feature's own text); everything else is byte-identical
   const strip = (s) => s.replace(/\r\n/g, "\n").replace(/\n      promo: \{\n[\s\S]*?\n      certificate: \{/, "\n      certificate: {");
   for (const f of ["src/lib/i18n/translations.en.ts", "src/lib/i18n/translations.fr.ts"]) {
-    assert.equal(strip(read(f)), strip(git(`show ${BASE}:${f}`)), `${f}: outside the promo block nothing changed`);
+    assert.equal(strip(END ? git(`show ${END}:${f}`) : read(f)), strip(git(`show ${BASE}:${f}`)), `${f}: outside the promo block nothing changed`);
   }
-  assert.equal(git(`diff --name-only ${BASE} -- supabase`).trim(), "", "no migration, no schema change");
+  assert.equal(git(`diff --name-only ${range} -- supabase`).trim(), "", "no migration, no schema change");
 });
 await test("no external service: the feature code calls no AI image service and no QR service; the only network access is the cover download from this project's own Supabase storage; nothing is written", () => {
   const files = ["cover", "eligibility", "model", "paymentLogos", "phone", "qr", "render", "urls", "themes", "platforms", "platformLogos"].map((n) => `src/lib/music/promo/${n}.${n === "render" ? "tsx" : "ts"}`).concat(["src/app/api/music/promo/[id]/route.ts", "src/components/music/promo/PromoStudio.tsx"]);

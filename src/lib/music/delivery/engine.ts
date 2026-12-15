@@ -2,6 +2,7 @@ import type { Locale } from "@/lib/i18n/translations";
 import { isValidDeliveryEmail, normalizeDeliveryEmail } from "./email";
 import { attachmentModeFor, planAttachments, type AttachmentMode } from "./plan";
 import { deriveDeliveryToken, hashDeliveryToken, DELIVERY_TOKEN_TTL_DAYS } from "./token";
+import { backoffMinutes, classifyFailure, isPermanent, withKind, MISSING_AUDIO_WAIT_MINUTES, PROVIDER_CONFIG_WAIT_MINUTES, RATE_LIMIT_WAIT_MINUTES } from "./classify";
 import { deliverySubject, mp3FileName, renderMusicDeliveryEmail } from "./template";
 
 // Automatic MP3 delivery by email — the whole state machine, with every side effect (database, storage, email
@@ -25,8 +26,6 @@ import { deliverySubject, mp3FileName, renderMusicDeliveryEmail } from "./templa
 export const DELIVERY_LEASE_SECONDS = 300;
 export const DELIVERY_MAX_ATTEMPTS = 8;
 export const RESEND_COOLDOWN_SECONDS = 300;
-// Minutes to wait after failed attempt number n (1-based).
-const BACKOFF_MINUTES = [1, 5, 15, 60, 180, 360, 720, 1440];
 
 export type DeliveryStatus = "awaiting_payment" | "pending" | "sending" | "sent" | "failed" | "abandoned" | "skipped";
 
@@ -67,6 +66,9 @@ export type DeliveryOrder = {
   tracks: DeliveryTrack[];
   // True when the order contains any song/release line at all (even one with no deliverable file).
   hasMusicItems: boolean;
+  // Purchased tracks whose downloads are ON but that have no protected file recorded (the artist never uploaded
+  // it, or it was removed). Distinct from "the artist turned downloads off", which is a deliberate skip.
+  unavailableTracks?: number;
 };
 
 export interface DeliveryStore {
@@ -77,19 +79,28 @@ export interface DeliveryStore {
   claim(orderId: string, leaseSeconds: number): Promise<DeliveryRow | null>;
   restart(orderId: string, cooldownSeconds: number): Promise<DeliveryRow | null>;
   setToken(rowId: string, tokenHash: string, expiresAt: string): Promise<void>;
-  complete(row: DeliveryRow, result: { mode: AttachmentMode; messageId: string | null }): Promise<boolean>;
+  // `note` is recorded in last_error on a SUCCESSFUL send, for a warning worth a person's attention (some files were missing).
+  complete(row: DeliveryRow, result: { mode: AttachmentMode; messageId: string | null; note?: string | null }): Promise<boolean>;
   release(row: DeliveryRow, result: { status: "failed" | "abandoned" | "skipped" | "pending"; error: string; retryAt: string | null; refundAttempt: boolean }): Promise<void>;
   loadOrder(orderId: string): Promise<DeliveryOrder | null>;
   findByTokenHash(hash: string): Promise<DeliveryRow | null>;
   listDue(limit: number): Promise<string[]>; // order ids
+  // Reconciliation (optional so a store without them still works): paid song/release orders with NO delivery row,
+  // and an administrator's restart, which, unlike a fan resend, has no cooldown and may correct the address.
+  listPaidWithoutRow?(limit: number): Promise<string[]>;
+  adminRestart?(orderId: string, newEmail: string | null): Promise<DeliveryRow | null>;
 }
 
 export interface DeliveryDeps {
   store: DeliveryStore;
   now(): Date;
+  // [0,1). Present in production so retries are spread out; absent in tests, which then see the exact schedule.
+  random?(): number;
   tokenSecret(): string | null;
   siteUrl(): string;
   fileSize(path: string): Promise<number | null>;
+  // True when the object exists in the protected bucket. Only asked when fileSize could not say; absent = assume it does.
+  fileExists?(path: string): Promise<boolean>;
   readFile(path: string): Promise<Buffer | null>;
   send(input: {
     to: string;
@@ -99,7 +110,7 @@ export interface DeliveryDeps {
     attachments: { filename: string; content: Buffer }[];
     idempotencyKey: string;
     orderId: string;
-  }): Promise<{ ok: boolean; providerMessageId?: string; error?: string }>;
+  }): Promise<{ ok: boolean; providerMessageId?: string; error?: string; status?: number }>;
   // Re-asks Fapshi whether THIS order's own transaction succeeded for THIS amount. Only used when no verified
   // activation was recorded (a crash between "paid" and activation, or a resend for an older order).
   verifyFapshiPaid(orderId: string): Promise<boolean>;
@@ -157,7 +168,7 @@ export async function processDelivery(deps: DeliveryDeps, orderId: string): Prom
     const attemptsUsed = opts.refund ? Math.max(0, cycleAttempts - 1) : cycleAttempts;
     const abandon = !opts.refund && opts.status === undefined && attemptsUsed >= DELIVERY_MAX_ATTEMPTS;
     const status = abandon ? "abandoned" : opts.status ?? "failed";
-    const wait = opts.retryInMinutes ?? BACKOFF_MINUTES[Math.min(Math.max(attemptsUsed, 1), BACKOFF_MINUTES.length) - 1];
+    const wait = opts.retryInMinutes ?? backoffMinutes(attemptsUsed, deps.random);
     await deps.store.release(row, {
       status,
       error: error.slice(0, 500),
@@ -172,15 +183,40 @@ export async function processDelivery(deps: DeliveryDeps, orderId: string): Prom
     // Defence in depth on top of the row state: never touch a file for an order that is not paid.
     if (!order || order.paymentStatus !== "paid") return await fail("order_not_paid", { refund: true, status: "pending", retryInMinutes: 15 });
 
-    const tracks = order.tracks.filter((t) => t.downloadEnabled && t.path);
-    // The artist turned downloads off on these tracks (tracks.download_enabled): honour it, do not email the file.
-    if (tracks.length === 0) return await fail("nothing_deliverable", { status: "skipped" });
+    let tracks = order.tracks.filter((t) => t.downloadEnabled && t.path);
+    let unavailable = order.unavailableTracks ?? 0;
+    if (tracks.length === 0) {
+      // The fan paid for a file that is not there yet: NOT a skip. Keep the paid order visible and try again later,
+      // so it delivers once the artist uploads it, and ends up needing attention if it never does.
+      if (unavailable > 0) return await fail(withKind("missing_audio", `${unavailable} purchased file(s) have no protected audio`), { retryInMinutes: MISSING_AUDIO_WAIT_MINUTES });
+      // The artist turned downloads off on these tracks (tracks.download_enabled): honour it, do not email the file.
+      return await fail("nothing_deliverable", { status: "skipped" });
+    }
 
     const token = deriveDeliveryToken(secret, row.id, row.token_version);
     const expiresAt = iso(new Date(now.getTime() + DELIVERY_TOKEN_TTL_DAYS * 86_400_000));
     await deps.store.setToken(row.id, hashDeliveryToken(token), expiresAt);
 
     const sizes = await Promise.all(tracks.map(async (t) => ({ id: t.id, size: await deps.fileSize(t.path).catch(() => null) })));
+
+    // A track whose size is unknown might simply have no listing metadata, or its file might be gone. Ask the storage
+    // directly; a failed check counts as "present" so a storage hiccup is never mistaken for a missing file.
+    if (deps.fileExists) {
+      const gone = new Set<string>();
+      await Promise.all(
+        sizes.map(async (s) => {
+          if (s.size !== null) return;
+          const track = tracks.find((t) => t.id === s.id)!;
+          if (!(await deps.fileExists!(track.path).catch(() => true))) gone.add(s.id);
+        })
+      );
+      if (gone.size > 0) {
+        unavailable += gone.size;
+        tracks = tracks.filter((t) => !gone.has(t.id));
+        for (let i = sizes.length - 1; i >= 0; i--) if (gone.has(sizes[i].id)) sizes.splice(i, 1);
+        if (tracks.length === 0) return await fail(withKind("missing_audio", `${gone.size} purchased file(s) are missing from storage`), { retryInMinutes: MISSING_AUDIO_WAIT_MINUTES });
+      }
+    }
     const plan = planAttachments(sizes);
 
     const attachments: { filename: string; content: Buffer }[] = [];
@@ -222,17 +258,22 @@ export async function processDelivery(deps: DeliveryDeps, orderId: string): Prom
     });
 
     if (result.ok) {
-      await deps.store.complete(row, { mode, messageId: result.providerMessageId ?? null });
+      // What the provider accepted is not proof the fan received it; the provider's delivery events (see providerEvents.ts) say that.
+      await deps.store.complete(row, { mode, messageId: result.providerMessageId ?? null, note: unavailable > 0 ? `partial_missing_audio: ${unavailable} file(s) were not available` : null });
       return "sent";
     }
 
-    const error = result.error || "send_failed";
-    if (error === "provider_not_configured") return await fail(error, { refund: true, status: "failed", retryInMinutes: 60 });
-    if (error === "all_recipients_suppressed") return await fail(error, { status: "abandoned" });
-    return await fail(error);
+    // What kind of failure this is decides what happens next (see classify.ts): a bad address stops at once and waits
+    // for a person; our own provider setup and rate limits do not use up the delivery's attempts; the rest back off.
+    const detail = result.error || "send_failed";
+    const kind = classifyFailure({ error: result.error, status: result.status });
+    if (isPermanent(kind)) return await fail(withKind(kind, detail), { status: "abandoned" });
+    if (kind === "provider_config") return await fail(withKind(kind, detail), { refund: true, status: "failed", retryInMinutes: PROVIDER_CONFIG_WAIT_MINUTES });
+    if (kind === "rate_limited") return await fail(withKind(kind, detail), { refund: true, status: "failed", retryInMinutes: RATE_LIMIT_WAIT_MINUTES });
+    return await fail(withKind("temporary", detail));
   } catch (err: any) {
     console.error(`music delivery for order ${orderId} threw:`, err?.message || err);
-    return await fail(`exception: ${err?.message || "unknown"}`);
+    return await fail(withKind("temporary", `exception: ${err?.message || "unknown"}`));
   }
 }
 
@@ -324,4 +365,92 @@ export async function authorizeDeliveryDownload(
   const track = order.tracks.find((t) => t.id === trackId);
   if (!track || !track.path || !track.downloadEnabled) return null;
   return { path: track.path, fileName: mp3FileName(track.artistName || order.artistName, track.title) };
+}
+
+// --------------------------------------------------------------------------------------------------------------
+// Reconciliation: a paid music order must never be missing from the delivery pipeline
+// --------------------------------------------------------------------------------------------------------------
+// Finds paid song/release orders that have no delivery row at all (the checkout-time insert failed AND the payment
+// confirmation never ran its activation, or the order was paid before the feature existed) and brings each one
+// through the SAME verified path a fan's own resend uses: Fapshi re-checked for THIS order's own transaction, a row
+// created, activated, sent. An order Fapshi does not confirm (the artist can mark any of their orders paid by hand)
+// is left with an 'awaiting_payment' row and a 24h re-check, so it is neither delivered nor re-asked every run.
+export async function recoverPaidWithoutDelivery(deps: DeliveryDeps, limit: number, timeBudgetMs = Infinity): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  const bump = (k: string) => (counts[k] = (counts[k] || 0) + 1);
+  if (!deps.store.listPaidWithoutRow) return counts;
+  const started = Date.now();
+  for (const orderId of await deps.store.listPaidWithoutRow(limit)) {
+    if (Date.now() - started > timeBudgetMs) break;
+    try {
+      const outcome = await requestResend(deps, orderId);
+      bump(`recovered_${outcome.result}`);
+      if (outcome.result === "not_eligible") {
+        const order = await deps.store.loadOrder(orderId);
+        const email = normalizeDeliveryEmail(order?.customerEmail);
+        if (email) {
+          await deps.store.insertAwaiting(orderId, email, "en");
+          await deps.store.deferVerification(orderId, iso(plusMinutes(deps.now(), 24 * 60)));
+        }
+      }
+    } catch (err) {
+      console.error(`music delivery recovery threw for order ${orderId}:`, (err as Error)?.message || err);
+      bump("recovered_error");
+    }
+  }
+  return counts;
+}
+
+// --------------------------------------------------------------------------------------------------------------
+// Administrator retry. Never touches the order, payment or earnings. A delivery that already went out is only
+// re-sent when the caller says so explicitly, because that is a second email to the fan.
+// --------------------------------------------------------------------------------------------------------------
+export type AdminRetryResult = { result: "sent" | "queued" | "needs_confirmation" | "not_eligible" | "invalid_email" | "in_progress" | "not_found" };
+
+export async function adminRetryDelivery(deps: DeliveryDeps, orderId: string, opts: { newEmail?: string | null; confirmResend?: boolean } = {}): Promise<AdminRetryResult> {
+  const row = await deps.store.getRow(orderId);
+
+  let newEmail: string | null = null;
+  if (opts.newEmail !== undefined && opts.newEmail !== null && String(opts.newEmail).trim() !== "") {
+    newEmail = normalizeDeliveryEmail(opts.newEmail);
+    if (!newEmail) return { result: "invalid_email" };
+  }
+
+  if (!row) {
+    const outcome = await requestResend(deps, orderId);
+    return { result: outcome.result === "sent" ? "sent" : outcome.result === "queued" ? "queued" : "not_eligible" };
+  }
+
+  if (row.status === "sending") {
+    // A live claim: let it finish (its lease expiry makes it claimable again by anyone, including this call).
+    const outcome = await processDelivery(deps, orderId);
+    return { result: outcome === "sent" ? "sent" : outcome === "not_claimed" ? "in_progress" : "queued" };
+  }
+
+  if (row.status === "awaiting_payment") {
+    const order = await deps.store.loadOrder(orderId);
+    if (!order || order.paymentStatus !== "paid" || !(await deps.verifyFapshiPaid(orderId))) return { result: "not_eligible" };
+    if (newEmail && deps.store.adminRestart) await deps.store.adminRestart(orderId, newEmail);
+    await deps.store.activate(orderId);
+    const outcome = await processDelivery(deps, orderId);
+    return { result: outcome === "sent" ? "sent" : "queued" };
+  }
+
+  if (row.status === "sent" && !opts.confirmResend) return { result: "needs_confirmation" };
+
+  if (row.status === "pending") {
+    if (newEmail && deps.store.adminRestart) await deps.store.adminRestart(orderId, newEmail);
+    const outcome = await processDelivery(deps, orderId);
+    return { result: outcome === "sent" ? "sent" : "queued" };
+  }
+
+  // sent / failed / abandoned / skipped: a deliberate new send. The restart also bumps token_version, which retires the
+  // previous link and gives the provider a fresh idempotency key (the old one would be answered with the original send).
+  if (!deps.store.adminRestart) return { result: "not_eligible" };
+  const order = await deps.store.loadOrder(orderId);
+  if (!order || order.paymentStatus !== "paid") return { result: "not_eligible" };
+  const restarted = await deps.store.adminRestart(orderId, newEmail);
+  if (!restarted) return { result: "in_progress" };
+  const outcome = await processDelivery(deps, orderId);
+  return { result: outcome === "sent" ? "sent" : "queued" };
 }
