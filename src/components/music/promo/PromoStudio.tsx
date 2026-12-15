@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useState } from "react";
 import { ArrowLeft, Download, RefreshCw } from "lucide-react";
 import { useLanguage } from "@/components/LanguageProvider";
-import { FORMAT_SIZES, PROMO_FORMATS, PROMO_TAG_COUNT, PROMO_THEMES, type PromoFormat, type PromoTheme } from "@/lib/music/promo/model";
+import { CATEGORY_DEFAULT_THEME, FORMAT_SIZES, PROMO_CATEGORIES, PROMO_FORMATS, PROMO_PLATFORMS, PROMO_THEMES, categoryAllowsPlatforms, type PromoCategory, type PromoFormat, type PromoTheme } from "@/lib/music/promo/model";
+import { PLATFORM_NAMES, type PlatformId } from "@/lib/music/promo/platforms";
+import { THEME_LOOKS } from "@/lib/music/promo/themes";
 
 type Props = {
   trackId: string;
@@ -19,19 +21,28 @@ type Props = {
 const pill = (on: boolean) =>
   `rounded-full border px-3.5 py-2 text-xs font-medium transition-colors ${on ? "border-ringo-indigo bg-ringo-indigo text-white" : "border-ringo-border bg-ringo-surface text-ringo-text hover:border-ringo-indigo/50"}`;
 
-// The one-screen flyer studio: pick a format, see the live preview (the real PNG, from /api/music/promo/<id>), download it. No editor: the content comes from the song and the profile.
+// The one-screen flyer studio: pick the promotion type, a colour style and (where allowed) the platforms, see the live preview (the real PNG, from /api/music/promo/<id>), download it. No editor: the content comes from the song and the profile.
 export default function PromoStudio({ trackId, title, artist, url, whatsapp, payments, coverUsable }: Props) {
   const { t, locale } = useLanguage();
   const p = t.music.promo;
   const [format, setFormat] = useState<PromoFormat>("square");
-  const [theme, setTheme] = useState<PromoTheme>("paper");
-  const [tag, setTag] = useState(0);
+  const [category, setCategory] = useState<PromoCategory>("out_now");
+  const [theme, setTheme] = useState<PromoTheme>(CATEGORY_DEFAULT_THEME.out_now);
+  const [themeChosen, setThemeChosen] = useState(false); // until the artist picks a style, each type opens with its own colours
+  const [platforms, setPlatforms] = useState<PlatformId[]>([]);
   const [lang, setLang] = useState<"en" | "fr">(locale === "fr" ? "fr" : "en");
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState("");
   const [failed, setFailed] = useState("");
 
-  const query = `format=${format}&theme=${theme}&tag=${tag}&lang=${lang}`;
+  const showPlatforms = categoryAllowsPlatforms(category);
+  const chosenPlatforms = showPlatforms ? PROMO_PLATFORMS.filter((id) => platforms.includes(id)) : [];
+  const query = `category=${category}&format=${format}&theme=${theme}${chosenPlatforms.length ? `&platforms=${chosenPlatforms.join(",")}` : ""}&lang=${lang}`;
+  const pickCategory = (x: PromoCategory) => {
+    setCategory(x);
+    if (!themeChosen) setTheme(CATEGORY_DEFAULT_THEME[x]);
+  };
+  const togglePlatform = (id: PlatformId) => setPlatforms((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
   const src = `/api/music/promo/${trackId}?${query}`;
   const full = `${src}&r=${attempt}`;
   const size = FORMAT_SIZES[format];
@@ -89,7 +100,17 @@ export default function PromoStudio({ trackId, title, artist, url, whatsapp, pay
 
         <div className="flex flex-col gap-4">
           <div className="rounded-card border border-ringo-border/70 bg-ringo-surface p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-            <h2 className="mb-2 text-sm font-medium text-ringo-text">{p.formatHeading}</h2>
+            <h2 className="mb-2 text-sm font-medium text-ringo-text">{p.categoryHeading}</h2>
+            <div className="flex flex-wrap gap-2">
+              {PROMO_CATEGORIES.map((x) => (
+                <button key={x} type="button" aria-pressed={category === x} onClick={() => pickCategory(x)} className={pill(category === x)}>
+                  {p.categories[x].name}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-xs text-ringo-muted">{p.categories[category].hint}</p>
+
+            <h2 className="mb-2 mt-4 text-sm font-medium text-ringo-text">{p.formatHeading}</h2>
             <div className="flex flex-wrap gap-2">
               {PROMO_FORMATS.map((f) => (
                 <button key={f} type="button" aria-pressed={format === f} onClick={() => setFormat(f)} className={pill(format === f)}>
@@ -102,20 +123,39 @@ export default function PromoStudio({ trackId, title, artist, url, whatsapp, pay
             <h2 className="mb-2 mt-4 text-sm font-medium text-ringo-text">{p.styleHeading}</h2>
             <div className="flex flex-wrap gap-2">
               {PROMO_THEMES.map((x) => (
-                <button key={x} type="button" aria-pressed={theme === x} onClick={() => setTheme(x)} className={pill(theme === x)}>
+                <button
+                  key={x}
+                  type="button"
+                  aria-pressed={theme === x}
+                  title={p.themes[x]}
+                  onClick={() => {
+                    setTheme(x);
+                    setThemeChosen(true);
+                  }}
+                  className={`inline-flex items-center gap-2 ${pill(theme === x)}`}
+                >
+                  <span aria-hidden className="inline-block h-4 w-4 shrink-0 rounded-full border border-black/20" style={{ background: `linear-gradient(135deg, ${THEME_LOOKS[x].bg} 50%, ${THEME_LOOKS[x].plate} 50%)` }} />
                   {p.themes[x]}
                 </button>
               ))}
             </div>
+            <p className="mt-2 text-xs text-ringo-muted">{p.categoryDefaultNote}</p>
 
-            <h2 className="mb-2 mt-4 text-sm font-medium text-ringo-text">{p.headlineHeading}</h2>
-            <div className="flex flex-wrap gap-2">
-              {Array.from({ length: PROMO_TAG_COUNT }, (_, i) => (
-                <button key={i} type="button" aria-pressed={tag === i} onClick={() => setTag(i)} className={pill(tag === i)}>
-                  {p.tags[i]}
-                </button>
-              ))}
-            </div>
+            <h2 className="mb-2 mt-4 text-sm font-medium text-ringo-text">{p.platformsHeading}</h2>
+            {showPlatforms ? (
+              <>
+                <div className="flex flex-wrap gap-2">
+                  {PROMO_PLATFORMS.map((id) => (
+                    <button key={id} type="button" role="checkbox" aria-checked={platforms.includes(id)} onClick={() => togglePlatform(id)} className={pill(platforms.includes(id))}>
+                      {PLATFORM_NAMES[id]}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-2 text-xs text-ringo-muted">{p.platformsHint}</p>
+              </>
+            ) : (
+              <p className="text-xs text-ringo-muted">{p.platformsNote[category === "now_available" ? "now_available" : "new_music"]}</p>
+            )}
 
             <h2 className="mb-2 mt-4 text-sm font-medium text-ringo-text">{p.languageHeading}</h2>
             <div className="flex flex-wrap gap-2">

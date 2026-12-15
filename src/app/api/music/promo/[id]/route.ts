@@ -5,13 +5,14 @@ import { getPlatformSettings } from "@/lib/platformSettings";
 import { isPublicProfileSuspended } from "@/lib/publicProfileVisibility";
 import { fetchCoverDataUrl } from "@/lib/music/promo/cover";
 import { promoEligibility } from "@/lib/music/promo/eligibility";
-import { normalizeFormat, normalizeLocale, normalizeTag, normalizeTheme } from "@/lib/music/promo/model";
+import { CATEGORY_DEFAULT_THEME, normalizeCategory, normalizeFormat, normalizeLocale, normalizePlatforms, normalizeTheme } from "@/lib/music/promo/model";
 import { renderPromoPng } from "@/lib/music/promo/render";
 import { songPublicUrl } from "@/lib/music/promo/urls";
 
 // Ringo Music Promo Studio: the promotional flyer PNG for ONE of the signed-in artist's own songs, generated on demand (nothing is stored). Everything on the flyer is read here, from the song
-// and the artist's profile; the query string only picks the look (format / theme / headline / language), never any content, so a flyer can never say anything the song record does not.
-//   GET /api/music/promo/<trackId>?format=square|portrait|landscape&theme=paper|indigo&tag=0..3&lang=en|fr[&download=1]
+// and the artist's profile; the query string only picks the look (category / format / theme / platforms / language), never any content, so a flyer can never say anything the song record does not.
+//   GET /api/music/promo/<trackId>?category=out_now|now_available|new_music|now_playing&format=square|portrait|landscape&theme=<one of the 12>&platforms=spotify,audiomack,youtube,deezer&lang=en|fr[&download=1]
+//   platforms is honoured only for out_now and now_playing; for the other two it is ignored (no external platform is ever drawn). Unknown values fall back to safe defaults.
 export const dynamic = "force-dynamic";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -43,14 +44,16 @@ export async function GET(request: Request, { params }: { params: { id: string }
 
   const query = new URL(request.url).searchParams;
   const format = normalizeFormat(query.get("format"));
+  const category = normalizeCategory(query.get("category"));
   const artist = String(track.artist_name || "").trim() || String(profile.name || "").trim() || String(profile.username || "");
 
   try {
     const png = await renderPromoPng({
       locale: normalizeLocale(query.get("lang")),
       format,
-      theme: normalizeTheme(query.get("theme")),
-      tag: normalizeTag(query.get("tag")),
+      category,
+      theme: normalizeTheme(query.get("theme"), CATEGORY_DEFAULT_THEME[category]),
+      platforms: normalizePlatforms(category, query.get("platforms")),
       title: track.title,
       artist,
       coverDataUrl: await fetchCoverDataUrl(track.cover_image_url),

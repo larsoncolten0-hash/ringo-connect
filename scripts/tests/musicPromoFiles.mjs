@@ -2,6 +2,7 @@
 // (src/lib/music/promo/*, one API route, two dashboard pages and components, one extra Music dashboard tab, an added translations block.) No database change.
 // Same convention as musicCertificateFiles.mjs / musicShopFiles.mjs: explicit, no wildcards, no directories.
 export const MUSIC_PROMO_FILES = new Set([
+  "docs/music-presave-requirements.md",
   "scripts/tests/aiBusinessDrafts.test.mjs",
   "scripts/tests/aiBusinessTools.test.mjs",
   "scripts/tests/avatarShape.test.mjs",
@@ -27,6 +28,13 @@ export const MUSIC_PROMO_FILES = new Set([
   "src/components/music/MusicTabs.tsx",
   "src/components/music/promo/PromoSongList.tsx",
   "src/components/music/promo/PromoStudio.tsx",
+  "src/assets/fonts/promo/Montserrat-ExtraBold.ttf",
+  "src/assets/fonts/promo/OFL-Montserrat.txt",
+  "src/assets/fonts/promo/README.md",
+  "src/lib/music/promo/fontData.ts",
+  "src/lib/music/promo/platformLogos.ts",
+  "src/lib/music/promo/platforms.ts",
+  "src/lib/music/promo/themes.ts",
   "src/lib/i18n/translations.en.ts",
   "src/lib/i18n/translations.fr.ts",
   "src/lib/music/promo/cover.ts",
