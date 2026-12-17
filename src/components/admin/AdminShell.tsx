@@ -7,7 +7,7 @@ import Image from "next/image";
 import BrandLogo from "@/components/BrandLogo";
 import { hasCustomLogo } from "@/lib/brandingDefaults";
 import { usePathname } from "next/navigation";
-import { Users, Layers, SlidersHorizontal, BarChart3, Inbox, Package, LogOut, Handshake, QrCode, Banknote, DollarSign, Radio, MessageCircle, BadgeCheck, Palette, FlaskConical, UserCheck, Sparkles, ShoppingBag, ShieldCheck, Megaphone, ClipboardList, MailCheck, type LucideIcon, ShieldAlert } from "lucide-react";
+import { Users, Layers, SlidersHorizontal, BarChart3, Inbox, Package, LogOut, Handshake, QrCode, Banknote, DollarSign, Radio, MessageCircle, BadgeCheck, Palette, FlaskConical, UserCheck, Sparkles, ShoppingBag, ShieldCheck, Megaphone, ClipboardList, MailCheck, type LucideIcon, ShieldAlert, Landmark } from "lucide-react";
 import ThemeToggle from "@/components/ThemeToggle";
 import NotificationBell from "@/components/NotificationBell";
 import PushPermissionPrompt from "@/components/PushPermissionPrompt";
@@ -64,6 +64,8 @@ const NAV_ITEMS: {
   { href: "/admin/demo", label: "Demo link", icon: FlaskConical, core: false },
   { href: "/admin/settings", label: "Settings", icon: SlidersHorizontal, core: true },
   { href: "/admin/analytics", label: "Analytics", icon: BarChart3, core: false },
+  // Label is filled in from translations (t.adminFinancial.navLabel) inside AdminShell. Read-only financial overview.
+  { href: "/admin/financial", label: "", icon: Landmark, core: false },
   // Label is filled in from translations (t.adminFollowUp.customersNavLabel) inside AdminShell.
   { href: "/admin/customers", label: "", icon: UserCheck, core: false },
   // Label is filled in from translations (t.adminFollowUp.navLabel) inside AdminShell.
@@ -94,7 +96,7 @@ export default function AdminShell({
   const pathname = usePathname();
   const { t } = useLanguage();
   const navItems = NAV_ITEMS.map((i) =>
-    i.href === "/admin/follow-up" ? { ...i, label: t.adminFollowUp.navLabel } : i.href === "/admin/customers" ? { ...i, label: t.adminFollowUp.customersNavLabel } : i.href === "/admin/music-deliveries" ? { ...i, label: t.adminMusicDeliveries.navLabel } : i
+    i.href === "/admin/financial" ? { ...i, label: t.adminFinancial.navLabel } : i.href === "/admin/follow-up" ? { ...i, label: t.adminFollowUp.navLabel } : i.href === "/admin/customers" ? { ...i, label: t.adminFollowUp.customersNavLabel } : i.href === "/admin/music-deliveries" ? { ...i, label: t.adminMusicDeliveries.navLabel } : i
   );
   const isActive = (href: string, exact?: boolean) => (exact ? pathname === href : pathname.startsWith(href));
 
