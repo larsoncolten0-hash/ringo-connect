@@ -461,7 +461,10 @@ for (const f of FINANCIAL_FILES) {
   check("its label comes from translations", /i\.href === "\/admin\/financial" \? \{ \.\.\.i, label: t\.adminFinancial\.navLabel \}/.test(shell));
   check("existing nav items are still there", ["/admin/analytics", "/admin/music-payouts", "/admin/shop-payouts", "/admin/protection", "/admin/watchdog"].every((h) => shell.includes(`href: "${h}"`)));
   check("no dead link: the nav target is a real page", fs.existsSync(path.join(REPO, "src/app/admin/financial/page.tsx")));
-  const diff = execFileSync("git", ["diff", "HEAD", "--", "src/components/admin/AdminShell.tsx"], { cwd: REPO, encoding: "utf8" }).replace(/\r\n/g, "\n");
+  const gitOut = (args) => execFileSync("git", args, { cwd: REPO, encoding: "utf8" }).replace(/\r\n/g, "\n");
+  let diff = gitOut(["diff", "HEAD", "--", "src/components/admin/AdminShell.tsx"]);
+  // Once the feature is committed the working tree is clean, so read the same change from the commit that introduced the Financial files.
+  if (!diff.trim()) { const c = gitOut(["log", "-1", "--format=%H", "--diff-filter=A", "--", "src/lib/financial/overview.ts"]).trim(); if (c) diff = gitOut(["diff", `${c}^`, c, "--", "src/components/admin/AdminShell.tsx"]); }
   const removed = diff.split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---"));
   const added = diff.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++"));
   check("the AdminShell change is additive: only the icon import and the label map are rewritten, and each rewrite only adds", removed.length === 2 && added.length === 4 && removed.every((l) => /lucide-react|navLabel/.test(l)), `${removed.length} removed, ${added.length} added`);
