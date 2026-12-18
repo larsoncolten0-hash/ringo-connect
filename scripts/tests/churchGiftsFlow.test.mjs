@@ -41,7 +41,7 @@ const nid = (k) => F.id(k, 6000 + ++seq);
 /** A recording stand-in for Fapshi. `plan` maps a transaction id to what Fapshi would answer. */
 function makeProvider() {
   const p = { payCalls: [], statusCalls: [], plan: {}, failPay: false, failStatus: false, next: 0 };
-  p.directPay = async (a) => { p.payCalls.push(a); if (p.failPay) throw new Error("fapshi down"); const id = `TX${++p.next}`; p.plan[id] = { status: "CREATED", amount: a.amount }; return { transId: id }; };
+  p.directPay = async (a) => { p.payCalls.push(a); if (p.failPay) throw Object.assign(new Error("fapshi refused"), { name: "FapshiApiError", httpStatus: 400, uncertain: false }); if (p.payError) throw p.payError; const id = `TX${++p.next}`; p.plan[id] = { status: "CREATED", amount: a.amount }; return { transId: id }; };
   p.getStatus = async (id) => { p.statusCalls.push(id); if (p.failStatus) throw new Error("fapshi timeout"); return p.plan[id] ?? { status: "CREATED", amount: null }; };
   return p;
 }
@@ -135,9 +135,10 @@ section("C. starting a gift: ");
   const stored = (await H.rows(`select access_token_hash h from public.church_gifts where id = '${r.data.gift_id}'`))[0].h;
   check("only the HASH of the token is stored", stored !== r.data.access_token && stored === FLOW.hashToken(r.data.access_token));
   eq("the limiter was asked about the client and the payer", w.limiterCalls.map((c) => c[0]), ["pay_ip", "pay_phone", "pay_phone_day"]);
-  const anon = await FLOW.startGift(w.deps, body(f, { is_anonymous: true, donor_name: "Hidden", donor_contact: "secret" }));
+  const ANON_PHONE = "670123400"; // a different payer: one live gift per number and fund
+  const anon = await FLOW.startGift(w.deps, body(f, { is_anonymous: true, donor_name: "Hidden", donor_contact: "secret", phone: ANON_PHONE }));
   const arow = await giftRow(anon.data.gift_id);
-  check("an anonymous gift stores no name; the payer phone is kept for reconciliation", arow.is_anonymous === true && arow.donor_name === null && arow.payer_phone === PHONE, JSON.stringify(arow));
+  check("an anonymous gift stores no name; the payer phone is kept for reconciliation", arow.is_anonymous === true && arow.donor_name === null && arow.payer_phone === ANON_PHONE, JSON.stringify(arow));
   const care = await w.mkFund({ kind: "care" });
   const c = await FLOW.startGift(w.deps, body(care, { amount_xaf: 2000 }));
   eq("the kind of the gift comes from the FUND, not from the request", (await giftRow(c.data.gift_id)).fund_kind, "care");
@@ -204,7 +205,7 @@ section("F. paid ONLY by a Fapshi confirmation the server asked for: ");
   const pending = await FLOW.checkGift(w.deps, id, token);
   check("while Fapshi says CREATED the gift is pending and there is no receipt", pending.ok && pending.data.state === "pending" && !pending.data.receipt, JSON.stringify(pending));
   eq("no earning yet", (await earningOf(id)).length, 0);
-  for (const [label, t] of [["a wrong token", "0".repeat(48)], ["no token", undefined], ["a short token", "abc"], ["another gift's token", (await FLOW.startGift(w.deps, body(f))).data.access_token]]) {
+  for (const [label, t] of [["a wrong token", "0".repeat(48)], ["no token", undefined], ["a short token", "abc"], ["another gift's token", (await FLOW.startGift(w.deps, body(f, { phone: "670123404" }))).data.access_token]]) {
     const r = await FLOW.checkGift(w.deps, id, t);
     check(`${label} looks exactly like a missing gift`, !r.ok && r.code === "gift_not_found", JSON.stringify(r));
   }
@@ -272,11 +273,55 @@ section("H. failures, mismatches and late confirmations: ");
 
   w.provider.failPay = true;
   const before = await countGifts();
-  const down = await FLOW.startGift(w.deps, body(f));
+  const down = await FLOW.startGift(w.deps, body(f, { phone: "670123401" })); // gift d above is still live for the first number
   check("if Fapshi refuses to start, the answer is payment_failed", !down.ok && down.code === "payment_failed", JSON.stringify(down));
   const downRow = (await H.rows("select status, failure_reason from public.church_gifts order by created_at desc, id desc limit 1"))[0];
   check("the attempt is recorded as failed (history is kept), never pending, never paid", (await countGifts()) === before + 1 && downRow.status === "failed" && downRow.failure_reason === "provider_error", JSON.stringify(downRow));
   w.provider.failPay = false;
+
+  // Payment reliability (D5): an UNCERTAIN provider outcome is NOT a failed gift. The request may have been executed; the gift stays live, nothing is reported as failed,
+  // and (new) a second gift from the same number to the same fund is refused while it could still complete, so no second prompt can go out.
+  const uncertainCases = [
+    ["a timeout", Object.assign(new Error("Fapshi took too long to respond (apikey=abc123)"), { name: "FapshiApiError", uncertain: true })],
+    ["a lost connection", Object.assign(new Error("Could not reach Fapshi"), { name: "FapshiApiError", uncertain: true })],
+    ["an HTTP 502", Object.assign(new Error("Fapshi direct-pay failed (502)"), { name: "FapshiApiError", httpStatus: 502, uncertain: true })],
+    ["an error we do not recognise", new TypeError("x is not a function")],
+    // Final verification: AMBIGUOUS 4xx answers (not proof that nothing was created) and gateway / empty replies behave exactly like a timeout.
+    ["an HTTP 409 with a message", Object.assign(new Error("Conflict (apikey=abc123)"), { name: "FapshiApiError", httpStatus: 409, uncertain: false })],
+    ["an HTTP 429 with a message", Object.assign(new Error("Too many requests"), { name: "FapshiApiError", httpStatus: 429, uncertain: false })],
+    ["an HTTP 429 with no message (gateway)", Object.assign(new Error("Fapshi direct-pay failed (429)"), { name: "FapshiApiError", httpStatus: 429, uncertain: false })],
+    ["an HTTP 404 with a message", Object.assign(new Error("Not found"), { name: "FapshiApiError", httpStatus: 404, uncertain: false })],
+    ["an HTTP 499", Object.assign(new Error("Client closed request"), { name: "FapshiApiError", httpStatus: 499, uncertain: false })],
+    ["a 403 gateway page (generic text)", Object.assign(new Error("Fapshi direct-pay failed (403)"), { name: "FapshiApiError", httpStatus: 403, uncertain: false })],
+    ["an empty 400 reply (generic text)", Object.assign(new Error("Fapshi direct-pay failed (400)"), { name: "FapshiApiError", httpStatus: 400, uncertain: false })],
+    ["an HTTP 504 gateway timeout", Object.assign(new Error("Fapshi direct-pay failed (504)"), { name: "FapshiApiError", httpStatus: 504, uncertain: true })],
+  ];
+  let n = 0;
+  for (const [label, err] of uncertainCases) {
+    const phone = `6701239${String(++n).padStart(2, "0")}`;
+    w.provider.payError = err;
+    const calls0 = w.provider.payCalls.length;
+    const r = await FLOW.startGift(w.deps, body(f, { phone }));
+    check(`D5 church giving (${label}): NOT payment_failed: the gift is accepted as pending, no provider text`, r.ok && !!r.data.gift_id && !JSON.stringify(r).includes("apikey"), JSON.stringify(r));
+    const row = (await H.rows(`select status, provider_status, failure_reason, provider_transaction_id from public.church_gifts where id = '${r.data.gift_id}'`))[0];
+    check(`D5 church giving (${label}): recorded as initiated (live), marked UNCERTAIN, no transaction id, never failed`, row.status === "initiated" && row.provider_transaction_id === null && row.provider_status === "UNCERTAIN" && row.failure_reason === "provider_uncertain", JSON.stringify(row));
+    w.provider.payError = null;
+    const again = await FLOW.startGift(w.deps, body(f, { phone }));
+    check(`D5 church giving (${label}): a second gift from the same number to the same fund is refused (payment_already_pending): NO second prompt`, !again.ok && again.code === "payment_already_pending" && w.provider.payCalls.length === calls0 + 1, JSON.stringify(again));
+    const sc0 = w.provider.statusCalls.length;
+    const view = await FLOW.checkGift(w.deps, r.data.gift_id, r.data.access_token);
+    check(`D5 church giving (${label}): its status is pending, and the provider is not asked (it has no transaction id to ask about)`, view.ok && view.data.state === "pending" && w.provider.statusCalls.length === sc0, JSON.stringify(view));
+    w.clock.t += 20 * 60_000;
+    const exp = await FLOW.checkGift(w.deps, r.data.gift_id, r.data.access_token);
+    check(`D5 church giving (${label}): once its window passes with nothing confirmed it is EXPIRED, not failed`, exp.ok && exp.data.state === "expired", JSON.stringify(exp));
+    const retry = await FLOW.startGift(w.deps, body(f, { phone }));
+    check(`D5 church giving (${label}): ...and only then may the donor start again`, retry.ok && w.provider.payCalls.length === calls0 + 2, JSON.stringify(retry));
+  }
+  const care2 = await w.mkFund({ kind: "care" });
+  const otherFund = await FLOW.startGift(w.deps, body(care2, { phone: "670123501" }));
+  check("D5 church giving: the live-gift rule is per number AND fund: another fund from the same number is not blocked", otherFund.ok, JSON.stringify(otherFund));
+  const dupSame = await Promise.all([1, 2, 3].map(() => FLOW.startGift(w.deps, body(f, { phone: "670123511" }))));
+  check("D5 church giving: simultaneous requests are answered and recorded consistently. KNOWN LIMIT (docs/payment-reliability-plan.md): the check-then-insert is not atomic (no unique index on live gifts), so truly simultaneous requests can both pass; the Give button is disabled while busy and later retries ARE refused", dupSame.filter((x) => x.ok).length >= 1 && (await H.rows("select count(*)::int n from public.church_gifts where payer_phone = '670123511'"))[0].n === dupSame.filter((x) => x.ok).length, JSON.stringify(dupSame.map((x) => x.ok || x.code)));
 }
 
 section("I. polling respects Fapshi's per-transaction limit: ");
@@ -332,8 +377,8 @@ section("L. the reconciliation sweep: ");
   const f = await w.mkFund();
   const f2 = await w.mkFund({ profile: prof.c2 });
   const a = await FLOW.startGift(w.deps, body(f));
-  const b = await FLOW.startGift(w.deps, body(f));
-  const c = await FLOW.startGift(w.deps, body(f));
+  const b = await FLOW.startGift(w.deps, body(f, { phone: "670123402" }));
+  const c = await FLOW.startGift(w.deps, body(f, { phone: "670123403" }));
   const o = await FLOW.startGift(w.deps, body(f2, { username: "other-church" }));
   w.provider.plan.TX1 = { status: "SUCCESSFUL", amount: 10000 };
   w.provider.plan.TX2 = { status: "FAILED", amount: null };

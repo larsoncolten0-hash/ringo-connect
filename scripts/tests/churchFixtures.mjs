@@ -299,6 +299,8 @@ export function sessionFor(db, userId, { role: dbRole = userId ? "authenticated"
           const parts = String(str).split(",").map((cl) => {
             const [c, op, ...rest] = cl.split("."); const v = rest.join(".");
             if (op === "is" && v === "null") return `t."${c}" is null`;
+            // PostgREST "col.not.is.null"
+            if (op === "not" && rest[0] === "is" && rest[1] === "null") return `t."${c}" is not null`;
             if (op === "gte") return `t."${c}" >= ${lit(v)}`;
             if (op === "gt") return `t."${c}" > ${lit(v)}`;
             if (op === "lt") return `t."${c}" < ${lit(v)}`;

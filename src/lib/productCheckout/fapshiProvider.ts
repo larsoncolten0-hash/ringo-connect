@@ -3,6 +3,7 @@
 // coming from getPlatformSettings() there. Server only.
 
 import { fapshiDirectPay, fapshiGetStatus } from "@/lib/fapshi";
+import { fapshiAttemptLookup } from "@/lib/fapshiRecovery";
 import type { PaymentProvider } from "./types";
 
 export function createFapshiProvider(): PaymentProvider {
@@ -19,5 +20,6 @@ export function createFapshiProvider(): PaymentProvider {
         reason: tx.reason ?? null,
       };
     },
+    findAttempt: ({ userId, externalId, amount }) => fapshiAttemptLookup({ userId, amount, isAttemptExternalId: (id) => id === externalId }),
   };
 }

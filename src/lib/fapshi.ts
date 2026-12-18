@@ -140,6 +140,7 @@ export class FapshiApiError extends Error {
 export const FAPSHI_STATUS_TIMEOUT_MS = 7000;
 export const FAPSHI_STATUS_RETRY_DELAYS_MS = [300, 900];
 export const FAPSHI_PAY_TIMEOUT_MS = 20000;
+export const FAPSHI_PAYOUT_TIMEOUT_MS = 30000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -231,6 +232,23 @@ export async function fapshiGetStatus(
   );
 }
 
+/**
+ * READ-ONLY lookup of the transactions Fapshi holds for one `userId` (GET /transaction/{userId}, documented by Fapshi). Used only to RECOVER the transaction id of a payment
+ * request whose answer we never received (a timeout or a lost reply): the caller matches `externalId` itself and then still verifies the status and amount through
+ * fapshiGetStatus before anything is marked paid. It never creates, changes or retries a payment. Pagination, retention and rate limits are not documented by Fapshi, so an
+ * empty or partial answer is NEVER proof that no payment exists.
+ */
+export async function fapshiListTransactionsByUser(userId: string, opts?: { timeoutMs?: number; retryDelaysMs?: number[] }): Promise<FapshiTransaction[]> {
+  const settings = await resolveCredentials();
+  const data = await fapshiRequest(
+    `${settings.fapshiBaseUrl}/transaction/${encodeURIComponent(userId)}`,
+    { method: "GET", headers: headers(settings.fapshiApiUser!, settings.fapshiApiKey!) },
+    { timeoutMs: opts?.timeoutMs ?? FAPSHI_STATUS_TIMEOUT_MS, retryDelaysMs: opts?.retryDelaysMs ?? [300], failMessage: "Fapshi transaction lookup failed" }
+  );
+  if (!Array.isArray(data)) throw new FapshiApiError("Fapshi returned an unexpected transaction list", { uncertain: true });
+  return data as FapshiTransaction[];
+}
+
 /** Local Cameroon mobile numbers only — strips spaces/dashes and a leading
  *  country code (+237 / 237) so "677 12 34 56" and "+237677123456" both
  *  normalize to the plain 9-digit form Fapshi expects. */
@@ -263,12 +281,25 @@ export async function fapshiPayout(params: {
 
   const body = { ...params, phone: params.phone ? normalizeCameroonPhone(params.phone) : undefined };
 
-  const res = await fetch(`${settings.fapshiBaseUrl}/payout`, {
-    method: "POST",
-    headers: headers(settings.fapshiApiUser!, settings.fapshiApiKey!),
-    body: JSON.stringify(body),
-    cache: "no-store",
-  });
+  // Bounded so a hung Fapshi cannot hold the route until the host kills it. A timeout (like a lost connection) leaves the outcome UNKNOWN: it carries no httpStatus and is
+  // flagged uncertain, exactly as a network failure was before; the payout is never retried here.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FAPSHI_PAYOUT_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(`${settings.fapshiBaseUrl}/payout`, {
+      method: "POST",
+      headers: headers(settings.fapshiApiUser!, settings.fapshiApiKey!),
+      body: JSON.stringify(body),
+      cache: "no-store",
+      signal: controller.signal,
+    });
+  } catch (e: any) {
+    const timedOut = controller.signal.aborted || e?.name === "AbortError";
+    throw new FapshiApiError(timedOut ? "Fapshi took too long to respond" : "Could not reach Fapshi", { uncertain: true });
+  } finally {
+    clearTimeout(timer);
+  }
 
   // The HTTP status is attached to the thrown error (`httpStatus`) so callers
   // that need to tell "Fapshi definitively refused" from "outcome unknown"
@@ -299,15 +330,10 @@ export async function fapshiGetBalance(): Promise<FapshiBalance> {
   // payouts actually draw from, which is what this exists to preview.
   const settings = await resolvePayoutCredentials();
 
-  const res = await fetch(`${settings.fapshiBaseUrl}/balance`, {
-    method: "GET",
-    headers: headers(settings.fapshiApiUser!, settings.fapshiApiKey!),
-    cache: "no-store",
-  });
-
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data?.message || `Fapshi balance check failed (${res.status})`);
-  }
-  return data;
+  // A pure read, bounded by a timeout; a failure carries Fapshi's own message or the status, as before.
+  return fapshiRequest(
+    `${settings.fapshiBaseUrl}/balance`,
+    { method: "GET", headers: headers(settings.fapshiApiUser!, settings.fapshiApiKey!) },
+    { timeoutMs: FAPSHI_STATUS_TIMEOUT_MS, failMessage: "Fapshi balance check failed" }
+  );
 }

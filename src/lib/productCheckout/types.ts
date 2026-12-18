@@ -152,11 +152,16 @@ export interface RateLimiter {
   hit(kind: "order_ip" | "pay_ip" | "pay_phone" | "pay_phone_day", subject: string): Promise<boolean>;
 }
 
+/** The answer of the optional read-only lookup: which transaction did this attempt create? (Same shape as fapshiRecovery.ts AttemptLookup, declared here so the core logic imports nothing outside its module.) */
+export type AttemptLookupResult = { kind: "one"; transId: string } | { kind: "none" } | { kind: "ambiguous"; count: number } | { kind: "unknown" };
+
 export type ProviderStatus = "CREATED" | "SUCCESSFUL" | "FAILED" | "EXPIRED";
 
 export interface PaymentProvider {
   directPay(params: { amount: number; phone: string; medium: PaymentMedium; userId: string; externalId: string; message?: string }): Promise<{ transId: string }>;
   getStatus(transId: string): Promise<{ status: ProviderStatus; amount: number | null; reason?: string | null }>;
+  /** Optional read-only recovery: which transaction did the attempt with this externalId create? Only returns an id; the id is then verified through getStatus. */
+  findAttempt?(q: { userId: string; externalId: string; amount: number }): Promise<AttemptLookupResult>;
 }
 
 export interface CheckoutDeps {

@@ -657,6 +657,7 @@ export const churchExpansionFr: ChurchExpansionText = {
         church_unavailable: "Cette page d'église ne peut pas recevoir de dons.",
         rate_limited: "Trop de tentatives. Attendez quelques minutes et réessayez.",
         gift_not_found: "Nous n'avons pas trouvé ce don.",
+        payment_already_pending: "Une demande de paiement pour ce don est déjà en attente. Vérifiez votre téléphone et confirmez-la, ou attendez environ 15 minutes avant de réessayer.",
         payment_failed: "Nous n'avons pas pu lancer le paiement. Vous n'avez pas été débité. Veuillez réessayer.",
         server_error: "Une erreur s'est produite. Veuillez réessayer.",
         forbidden: "Cette demande a été bloquée. Rechargez la page et réessayez.",

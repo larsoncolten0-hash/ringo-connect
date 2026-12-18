@@ -16,7 +16,8 @@ import type { CreateOrderBody } from "@/lib/productCheckout/clientFlow";
 import type { OrderView } from "@/lib/productCheckout/createOrder";
 import type { PaymentMedium, ProtectionTransactionView } from "./checkoutTypes";
 
-export type ClientErrorCode = ProtectionCheckoutErrorCode | "network_error";
+// "payment_not_started" is a client-side code: the backend CONFIRMED (status check) that no payment attempt exists, so nothing was sent or charged.
+export type ClientErrorCode = ProtectionCheckoutErrorCode | "network_error" | "payment_not_started";
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; code: ClientErrorCode };
 
 export interface PayBody {
@@ -228,6 +229,18 @@ export class ProtectionCheckoutController {
         if (this.state.transaction) {
           this.set({ phase: "resuming", error: null });
           await this.refresh(this.state.transaction.id);
+          return;
+        }
+        this.set({ phase: "form", error: code });
+        return;
+      case "network_error":
+      case "internal_error":
+        // The answer never arrived or was an error page: the request may still have reached the server and even started a payment. Ask the backend what
+        // actually exists before saying anything (see the same case in productCheckout/clientFlow.ts).
+        if (this.state.transaction) {
+          this.set({ phase: "resuming", error: null, pollFailures: 0 });
+          await this.refresh(this.state.transaction.id);
+          if (this.state.phase === "form" && this.state.error === null) this.set({ error: "payment_not_started" });
           return;
         }
         this.set({ phase: "form", error: code });

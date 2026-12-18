@@ -3,6 +3,10 @@ import { isSameOrigin } from "@/lib/customer/session";
 import { startGift } from "@/lib/church/giving/gifts/flow";
 import { buildGiftDeps, internalError, json, respond } from "@/lib/church/giving/gifts/http";
 
+// A payment request may wait on Fapshi (its own timeout is 20 s) after several database calls. An explicit limit stops the host's default from cutting it short,
+// which the customer would see as an unexplained failure while a prompt may already be on their phone. Same value as the signup pay route. The request itself is unchanged.
+export const maxDuration = 30;
+
 export const dynamic = "force-dynamic";
 
 const MAX_BODY_CHARS = 4_000;

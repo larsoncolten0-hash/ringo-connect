@@ -660,6 +660,7 @@ export const churchExpansionEn = {
         church_unavailable: "This church page can't take gifts.",
         rate_limited: "Too many attempts. Please wait a few minutes and try again.",
         gift_not_found: "We couldn't find this gift.",
+        payment_already_pending: "A payment request for this gift is already waiting. Please check your phone and approve it, or wait about 15 minutes before trying again.",
         payment_failed: "We couldn't start the payment. You were not charged. Please try again.",
         server_error: "Something went wrong. Please try again.",
         forbidden: "This request was blocked. Please reload the page and try again.",

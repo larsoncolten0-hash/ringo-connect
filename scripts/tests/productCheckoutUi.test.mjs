@@ -290,10 +290,13 @@ const fill = (c, over = {}) => c.edit({ name: "Amina Bello", phone: "+237 677 12
   check("create refused: too_many_open_orders → form with the message", c.getState().phase === "form" && c.getState().error === "too_many_open_orders");
   api = mockApi({ payResult: { ok: false, code: "payment_already_pending" } }); c = ctlOf(api); fill(c); await c.submit();
   check("payment_already_pending → just follow the live attempt (waiting)", c.getState().phase === "waiting" && api.calls.createOrder.length === 1);
-  api = mockApi({ payResult: { ok: false, code: "network_error" } }); c = ctlOf(api); fill(c); await c.submit();
-  check("network error while paying: order kept, back to the form", c.getState().phase === "form" && !!c.getState().order && c.getState().error === "network_error");
+  // Payment reliability: a network error while paying no longer jumps back to the form. The request may have reached the server, so the controller asks the backend what exists first.
+  api = mockApi({ payResult: { ok: false, code: "network_error" } }); api.statuses = [view(api, "not_started")]; c = ctlOf(api); fill(c); await c.submit();
+  check("network error while paying, backend CONFIRMS nothing was started: order kept, back to the form with the 'nothing was charged' message", c.getState().phase === "form" && !!c.getState().order && c.getState().error === "payment_not_started" && api.calls.status.length === 1);
   api.payResult = null; await c.submit();
   check("…and retrying pays the existing order (never creates a second)", api.calls.createOrder.length === 1 && api.calls.pay.length === 2 && c.getState().phase === "waiting");
+  api = mockApi({ payResult: { ok: false, code: "network_error" } }); api.statuses = [view(api, "pending", { expires_at: "2026-11-03T10:15:00.000Z" })]; c = ctlOf(api); fill(c); await c.submit();
+  check("network error while paying, but the backend has a LIVE attempt: it is followed (waiting), the payment is not repeated", c.getState().phase === "waiting" && api.calls.pay.length === 1 && c.getState().error === null);
   api = mockApi({ payResult: { ok: false, code: "order_not_payable" } }); c = ctlOf(api); fill(c); api.statuses = [paidView(api)]; await c.submit();
   check("order_not_payable (e.g. an earlier response was lost) → asks the backend and shows the receipt", c.getState().phase === "success");
   api = mockApi({ payResult: { ok: false, code: "invalid_phone" } }); c = ctlOf(api); fill(c); await c.submit();
@@ -421,8 +424,8 @@ const fill = (c, over = {}) => c.edit({ name: "Amina Bello", phone: "+237 677 12
   check("busy state: the pay button is disabled, shows progress and is aria-busy (no double submit from the UI)", /aria-busy="true"/.test(busyHtml) && /disabled=""/.test(busyHtml) && /Veuillez patienter/.test(busyHtml));
   const c5 = ctlOf(mockApi({ createResult: { ok: false, code: "insufficient_stock" } })); fill(c5); c5.edit({ payPhone: "677123456" }); await c5.submit();
   check("stock error is shown as a friendly message on the quantity", /stock est insuffisant/.test(render(c5)));
-  const c6 = ctlOf(mockApi({ payResult: { ok: false, code: "network_error" } })); fill(c6); c6.edit({ payPhone: "677123456" }); await c6.submit();
-  check("network error while paying: friendly message, order kept (payment-only form)", /Problème de connexion/.test(render(c6)) && !/Nom complet/.test(render(c6)));
+  const api6 = mockApi({ payResult: { ok: false, code: "network_error" } }); api6.statuses = [view(api6, "not_started")]; const c6 = ctlOf(api6); fill(c6); c6.edit({ payPhone: "677123456" }); await c6.submit();
+  check("network error while paying (nothing started, confirmed): friendly French 'nothing was charged' message, order kept (payment-only form)", /rien n'a été débité/.test(render(c6)) && !/Nom complet/.test(render(c6)));
 }
 
 // ================================================================ 4c. seller branding stays legible (any accent color)

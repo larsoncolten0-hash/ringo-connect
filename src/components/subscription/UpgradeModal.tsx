@@ -1,5 +1,6 @@
 "use client";
 
+import { planPayErrorMessage } from "@/lib/billing/planPayMessages";
 import { useEffect, useRef, useState } from "react";
 import { Smartphone, CreditCard, Loader2, CheckCircle2, X, ArrowLeft, Hash, CalendarDays, Copy, Check } from "lucide-react";
 import { useLanguage } from "@/components/LanguageProvider";
@@ -146,7 +147,7 @@ export default function UpgradeModal({
         body: JSON.stringify({ planName, phone, medium, interval: billingInterval }),
       });
       const data = await res.json();
-      if (!res.ok || !data.transId) throw new Error(data.error || "Could not start payment");
+      if (!res.ok || !data.transId) throw new Error(planPayErrorMessage(data, t.subscription, "Could not start payment"));
       pollAttempts.current = 0;
       pollStatus(data.transId);
     } catch (err: any) {

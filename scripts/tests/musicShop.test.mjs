@@ -14,6 +14,7 @@ import { MUSIC_CERTIFICATE_FILES } from "./musicCertificateFiles.mjs"; // the ap
 import { MUSIC_PROMO_FILES } from "./musicPromoFiles.mjs"; // Ringo Music Promo Studio: its exact files are exempt
 import { MUSIC_DELIVERY_RELIABILITY_FILES } from "./musicDeliveryReliabilityFiles.mjs"; // delivery reliability pass: the exact protected files it changes on purpose are exempt
 import { fileURLToPath } from "url";
+import { PAYMENT_RELIABILITY_FILES } from "./paymentReliabilityFiles.mjs"; // Payment Reliability project: its exact files are exempt
 
 const require = createRequire(import.meta.url);
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
@@ -34,7 +35,7 @@ const test = async (name, fn) => { try { await fn(); passed++; } catch (e) { fai
 await test("protected Music payment / delivery / access / receipt / email files and migrations are not modified (compared with the starting revision)", () => {
   const tracked = git(`ls-tree -r --name-only ${BASE}`).split("\n").filter(Boolean);
   const protectedRe = /^(src\/lib\/music\/|src\/app\/api\/music\/|src\/app\/api\/customer\/music|src\/app\/api\/cron\/music|src\/lib\/musicOrderPayment|src\/lib\/musicReceipt|src\/lib\/email\/(sendMusicOrderReceipt|provider)|src\/app\/m\/\[username\]\/receipt\/|src\/components\/music\/(MusicSongCheckout|ReceiptPageView|ReceiptLocked|MusicReceiptView)\.tsx|supabase\/migrations\/.*music)/;
-  const files = tracked.filter((f) => protectedRe.test(f) && !MUSIC_CERTIFICATE_FILES.has(f) && !MUSIC_PROMO_FILES.has(f) && !MUSIC_DELIVERY_RELIABILITY_FILES.has(f));
+  const files = tracked.filter((f) => protectedRe.test(f) && !MUSIC_CERTIFICATE_FILES.has(f) && !MUSIC_PROMO_FILES.has(f) && !MUSIC_DELIVERY_RELIABILITY_FILES.has(f) && !PAYMENT_RELIABILITY_FILES.has(f));
   assert.ok(tracked.filter((f) => protectedRe.test(f)).length >= 40, `expected the protected set to be found (${files.length})`); // counted before the exact-file exemptions above
   const changed = git(`status --short -uall -- ${files.map((f) => JSON.stringify(f)).join(" ")}`).split("\n").filter((l) => l.trim()); // uncommitted changes to them
   assert.deepEqual(changed, [], "no protected Music file is modified, added or deleted");
@@ -44,7 +45,10 @@ await test("protected Music payment / delivery / access / receipt / email files 
 await test("the only Music Store file touched is MusicStorePage.tsx, and only for the merch entry point (songs, releases, tickets, support, checkout, polling and payment calls are the same)", () => {
   const diff = git(`diff -U0 ${BASE} -- src/components/music/MusicStorePage.tsx`).split("\n").filter((l) => /^[-+]/.test(l) && !/^(---|\+\+\+)/.test(l));
   const removed = diff.filter((l) => l[0] === "-").join("\n");
-  for (const keep of ["/api/music/orders", "pay-status", "isValidDeliveryEmail", "startMobileMoneyPayment", "access_key", "x-order-key", "orderKey"]) assert.ok(!removed.includes(keep), `${keep} was not removed`);
+  const addedLines = diff.filter((l) => l[0] === "+").join("\n");
+  // "not removed" means not removed for good: a line that is re-indented or rewritten (the payment reliability work) and still present counts as kept.
+  const times = (s, k) => s.split(k).length - 1;
+  for (const keep of ["/api/music/orders", "pay-status", "isValidDeliveryEmail", "startMobileMoneyPayment", "access_key", "x-order-key", "orderKey"]) assert.ok(times(removed, keep) <= times(addedLines, keep), `${keep} was not removed (every removed occurrence was re-added)`);
   const store = read("src/components/music/MusicStorePage.tsx");
   assert.match(store, /fetch\("\/api\/music\/orders"/); assert.match(store, /\/api\/music\/orders\/\$\{orderId\}\/pay`/); assert.match(store, /isValidDeliveryEmail\(email\)/);
   assert.ok(!/addToCart\(\{ itemType: "merch"/.test(store), "the merch grid no longer fills the song cart");

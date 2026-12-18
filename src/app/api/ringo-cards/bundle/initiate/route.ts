@@ -1,6 +1,11 @@
 import { createClient, createAdminClient } from "@/lib/supabase/server";
-import { fapshiDirectPay } from "@/lib/fapshi";
+import { startPlanPayment, type PlanPayResult } from "@/lib/billing/fapshiPlanPayment";
+import { buildPlanPayDeps } from "@/lib/billing/fapshiPlanPaymentStore";
 import { NextResponse } from "next/server";
+
+// A payment request may wait on Fapshi (its own timeout is 20 s) after several database reads. An explicit limit stops the host's default from cutting it short,
+// which the customer would see as an unexplained failure while a prompt may already be on their phone. Same value as the signup pay route. Nothing about the request itself changes.
+export const maxDuration = 30;
 
 // Mirrors /api/billing/fapshi/initiate exactly (same Mobile Money direct-pay
 // pattern, same payment_transactions bookkeeping) — the one difference is
@@ -37,29 +42,21 @@ export async function POST(request: Request) {
     .maybeSingle();
   if (!addon) return NextResponse.json({ error: "This bundle isn't available." }, { status: 404 });
 
-  try {
-    const result = await fapshiDirectPay({
+  // The payment itself is started by startPlanPayment (src/lib/billing/fapshiPlanPayment.ts): an open attempt is resumed instead of repeated, the attempt is recorded before Fapshi is asked,
+  // an uncertain outcome is never reported as a failure, and provider text never reaches the browser. The Fapshi call and its arguments (including the externalId) are exactly what this route always sent.
+  const outcome = await startPlanPayment(buildPlanPayDeps(admin), {
+    userId: user.id,
+    planName: `card_bundle:${addon.grants_plan_name}:${addon.grants_plan_duration_days}`,
+    interval: "monthly",
+    amount: Number(addon.price_xaf),
+    directPay: {
       amount: Number(addon.price_xaf),
       phone,
       medium,
       userId: user.id,
       externalId: `${user.id}_cardbundle_${addon.id}_${Date.now()}`,
       message: `Ringo Connect — ${addon.name}`,
-    });
-
-    await admin.from("payment_transactions").insert({
-      user_id: user.id,
-      provider: "fapshi",
-      provider_transaction_id: result.transId,
-      plan_name: `card_bundle:${addon.grants_plan_name}:${addon.grants_plan_duration_days}`,
-      billing_interval: "monthly", // unused for bundles (duration comes from the plan_name sentinel), kept non-null to satisfy the column
-      amount: Number(addon.price_xaf),
-      currency: "XAF",
-      status: "pending",
-    });
-
-    return NextResponse.json({ transId: result.transId });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || "Could not start payment" }, { status: 502 });
-  }
+    },
+  }).catch((): PlanPayResult => ({ status: 503, body: { code: "temporarily_unavailable", error: "Payment could not be started right now. Please try again in a moment." } }));
+  return NextResponse.json(outcome.body, { status: outcome.status, headers: { "Cache-Control": "private, no-store" } });
 }

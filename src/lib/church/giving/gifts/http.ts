@@ -3,6 +3,7 @@
 // with prompts by switching between the Shop and a church). Church tables only; no Shop table is read or written from here.
 
 import { randomUUID } from "crypto";
+import { recordAttemptFromLog } from "@/lib/paymentAttempts";
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
 import { createFapshiProvider } from "@/lib/productCheckout/fapshiProvider";
@@ -26,7 +27,10 @@ export function buildGiftDeps(): GiftDeps {
     now: () => new Date(),
     newId: () => randomUUID(),
     newToken: createToken,
-    log: (event, data) => console.warn(`[church-gifts] ${event}`, data ?? {}),
+    log: (event, data) => {
+      console.warn(`[church-gifts] ${event}`, data ?? {});
+      recordAttemptFromLog(event, data);
+    },
     // The receipt email: once (the store claims it for the first caller only), best effort, never blocks settlement.
     onGiftPaid: async (gift, church) => {
       await sendChurchGiftReceiptEmail(gift, church);

@@ -6,6 +6,7 @@
 // its implementation creates no shared mutable state with Normal Payment's own gate instance).
 
 import { randomUUID } from "crypto";
+import { recordAttemptFromLog } from "@/lib/paymentAttempts";
 import { createAdminClient } from "@/lib/supabase/server";
 import { createProviderPollGate } from "@/lib/productCheckout/pollGate";
 import { transitionProtectionTransaction } from "./engine";
@@ -31,7 +32,10 @@ export function buildProtectionCheckoutDeps(): ProtectionCheckoutDeps {
     limiter: createProtectionRateLimiter(admin),
     now: () => new Date(),
     newId: () => randomUUID(),
-    log: (event, data) => console.warn(`[protection-checkout] ${event}`, data ?? {}),
+    log: (event, data) => {
+      console.warn(`[protection-checkout] ${event}`, data ?? {});
+      recordAttemptFromLog(event, data);
+    },
     transition: (id, to, actor, opts) => transitionProtectionTransaction(admin, id, to, actor, opts),
     // The same, already-reused-elsewhere notification functions Shop Phase wired into Normal
     // Payment's onOrderPaid — they read only from the order id and have no dependency on

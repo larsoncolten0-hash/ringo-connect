@@ -64,7 +64,20 @@ export function createSupabaseGiftStore(admin: Admin): GiftStore {
       if (m.includes("giving_collection_not_available") || m.includes("gift_giving_not_enabled")) return { ok: false as const, reason: "not_available" as const };
       if (m.includes("gift_fund_not_open") || m.includes("gift_fund_kind_mismatch")) return { ok: false as const, reason: "fund_unavailable" as const };
       if (m.includes("gift_below_minimum")) return { ok: false as const, reason: "below_minimum" as const };
+      // The one-live-attempt unique index (2027-01-21_church_gifts_one_live_attempt.sql): another live gift for this fund and payer number won the race. Inert until that migration is applied.
+      if (error.code === "23505" && m.includes("church_gifts_one_live_attempt_idx")) return { ok: false as const, reason: "live_attempt" as const };
       return { ok: false as const, reason: "other" as const };
+    },
+
+    async hasLiveGift({ fundId, phone, nowIso }: { fundId: string; phone: string; nowIso: string }) {
+      const { data, error } = await admin.from("church_gifts").select("id").eq("fund_id", fundId).eq("payer_phone", phone).in("status", ["initiated", "pending"]).gt("expires_at", nowIso).limit(1);
+      if (error) throw new Error(`church_gifts read failed (${error.code || "error"})`); // unknown is not "none": the request fails instead of risking a second prompt
+      return Array.isArray(data) && data.length > 0;
+    },
+
+    async expireStaleLive({ fundId, phone, nowIso }: { fundId: string; phone: string; nowIso: string }) {
+      // Same conditional transition refreshGift makes for a gift past its window; a late confirmation of an expired gift is still honoured by the reconciliation.
+      await admin.from("church_gifts").update({ status: "expired" }).eq("fund_id", fundId).eq("payer_phone", phone).in("status", ["initiated", "pending"]).lte("expires_at", nowIso);
     },
 
     async getGift(id: string): Promise<GiftRow | null> {
@@ -93,7 +106,7 @@ export function createSupabaseGiftStore(admin: Admin): GiftStore {
         .from("church_gifts")
         .select(GIFT_COLS)
         .in("status", ["initiated", "pending", "expired", "cancelled"])
-        .not("provider_transaction_id", "is", null)
+        .or("provider_transaction_id.not.is.null,provider_status.eq.UNCERTAIN") // an UNCERTAIN gift has no transaction id yet; its id is recovered by refreshGift
         .gte("created_at", sinceIso)
         .order("created_at", { ascending: true })
         .limit(limit);

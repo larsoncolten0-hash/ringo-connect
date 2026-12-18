@@ -1,5 +1,6 @@
 "use client";
 
+import { planPayErrorMessage } from "@/lib/billing/planPayMessages";
 import { useEffect, useRef, useState } from "react";
 import { Loader2, CheckCircle2, X, ArrowLeft } from "lucide-react";
 import { useLanguage } from "@/components/LanguageProvider";
@@ -77,7 +78,7 @@ export default function AssociationPaymentModal({
         // Same demo-safety posture as every other real-money flow (music/
         // ticket checkout, affiliate/music payouts) — a demo account's
         // "success" screen would otherwise look identical to a real one.
-        throw new Error(data.code === "demo_checkout_disabled" ? t.demo.checkoutDisabledBody : data.error || t.association.genericError);
+        throw new Error(data.code === "demo_checkout_disabled" ? t.demo.checkoutDisabledBody : planPayErrorMessage(data, t.subscription, t.association.genericError));
       }
       pollAttempts.current = 0;
       pollStatus(data.transId);

@@ -9,6 +9,7 @@
 // It talks to two small interfaces (GiftStore, PaymentProvider) so it is unit-tested with in-memory doubles and never needs Supabase or Fapshi to be tested.
 
 import crypto from "crypto";
+import { isClearProviderRefusal } from "@/lib/paymentErrors";
 import type { PaymentProvider, RateLimiter } from "@/lib/productCheckout/types";
 import {
   GIFT_LATE_LOOKBACK_HOURS,
@@ -76,13 +77,17 @@ export type SettleResult = { status: "succeeded"; settled_now: boolean; earning:
 /** Persistence boundary. (Donors cannot ask for refunds in Church Giving: a gift is a gift to the church. The refund tables and the administrator correction functions remain for records and corrections.)
  *   Every mutation is conditional so callers claim state exactly once. */
 export interface GiftStore {
+  /** Is there already a live (initiated / pending, not yet expired) gift from this payer number to this fund? Read-only. */
+  hasLiveGift(a: { fundId: string; phone: string; nowIso: string }): Promise<boolean>;
   getSettings(): Promise<GiftSettings>;
   getChurchByUsername(username: string): Promise<ChurchRow | null>;
   getChurch(profileId: string): Promise<ChurchRow | null>;
   getFund(id: string): Promise<FundRow | null>;
   givingSwitchedOn(profileId: string): Promise<boolean>;
   /** The database guard has the last word: a refusal says why in a short reason. */
-  insertGift(row: NewGift): Promise<{ ok: true } | { ok: false; reason: "not_available" | "fund_unavailable" | "below_minimum" | "other" }>;
+  insertGift(row: NewGift): Promise<{ ok: true } | { ok: false; reason: "not_available" | "fund_unavailable" | "below_minimum" | "live_attempt" | "other" }>;
+  /** Optional: marks this payer's live gifts whose window has passed as 'expired' (a conditional update, the same transition refreshGift makes), so a stale row cannot block the next gift under the one-live-attempt index. */
+  expireStaleLive?(a: { fundId: string; phone: string; nowIso: string }): Promise<void>;
   getGift(id: string): Promise<GiftRow | null>;
   /** Only applies while the gift is in one of `expect`. Returns whether a row changed. */
   updateGift(id: string, patch: Partial<Pick<GiftRow, "status" | "provider_transaction_id" | "provider_status" | "failure_reason">>, expect: GiftStatus[]): Promise<boolean>;
@@ -160,6 +165,10 @@ export async function startGift(deps: GiftDeps, raw: unknown, ctx: { clientKey?:
   if (fund.status !== "open" || !fund.is_published) return fail("fund_unavailable");
   if (!(await deps.store.givingSwitchedOn(church.id))) return fail("giving_unavailable");
 
+  // One live attempt per payer number and fund, as in the shop and protection checkouts. A gift whose start was UNCERTAIN (the provider gave no clear answer) stays live
+  // until its window ends, and a prompt may be on the donor's phone: a second gift now would send a second prompt. Checked before the limits so a refused retry costs nothing.
+  if (await deps.store.hasLiveGift({ fundId: fund.id, phone: input.phone, nowIso: deps.now().toISOString() })) return fail("payment_already_pending");
+
   // Abuse limits, only once the request is otherwise valid so refused requests cost nothing. The payer number is free text: it is limited on its own so a stranger's phone cannot be flooded with prompts.
   if (!(await within(deps, "pay_ip", ctx.clientKey))) return fail("rate_limited");
   if (!(await within(deps, "pay_phone", input.phone))) return fail("rate_limited");
@@ -188,10 +197,13 @@ export async function startGift(deps: GiftDeps, raw: unknown, ctx: { clientKey?:
     expires_at: expires.toISOString(),
     created_at: now.toISOString(),
   };
+  // The database allows ONE live gift per fund and payer number (church_gifts_one_live_attempt_idx): two simultaneous requests cannot both insert. A live row whose window has passed is expired first so it cannot block this gift.
+  if (deps.store.expireStaleLive) await deps.store.expireStaleLive({ fundId: fund.id, phone: input.phone, nowIso: now.toISOString() }).catch((err) => deps.log("church_gift_expire_stale_failed", { error: String((err as Error)?.message || err).slice(0, 120) }));
   const inserted = await deps.store.insertGift(row);
+  if (!inserted.ok && inserted.reason === "live_attempt") return fail("payment_already_pending");
   if (!inserted.ok) return fail(inserted.reason === "fund_unavailable" ? "fund_unavailable" : inserted.reason === "below_minimum" ? "amount_below_minimum" : "giving_unavailable");
 
-  let transId: string;
+  let transId: string | null = null;
   try {
     const res = await deps.provider.directPay({
       amount: input.amountXaf,
@@ -201,14 +213,22 @@ export async function startGift(deps: GiftDeps, raw: unknown, ctx: { clientKey?:
       externalId: row.external_id,
       message: `Ringo Connect — ${church.username ?? "church"}`,
     });
-    if (!res?.transId) throw new Error("no transaction id returned");
+    if (!res?.transId) throw Object.assign(new Error("no transaction id returned"), { uncertain: true });
     transId = res.transId;
   } catch (err) {
-    deps.log("church_gift_direct_pay_failed", { giftId: id, error: String((err as Error)?.message || err).slice(0, 160) });
-    await deps.store.updateGift(id, { status: "failed", failure_reason: "provider_error" }, ["initiated"]);
-    return fail("payment_failed");
+    const refused = isClearProviderRefusal(err);
+    deps.log("church_gift_direct_pay_failed", { giftId: id, uncertain: !refused, error: String((err as Error)?.message || err).slice(0, 160) });
+    if (refused) {
+      await deps.store.updateGift(id, { status: "failed", failure_reason: "provider_error" }, ["initiated"]);
+      return fail("payment_failed");
+    }
+    // The provider call did not give a clear answer (a timeout, a lost connection, a 5xx, an unreadable reply, an error we do not recognise): the request MAY have been
+    // executed and a prompt may be on the payer's phone. This is NOT a failed payment. The attempt stays live (its window already blocks a second attempt, so no second
+    // prompt can go out) and it expires on its own if nothing is ever confirmed. Only a CLEAR refusal (the provider answered with a 4xx) is a failure.
+    // Recovering a payment that was accepted but whose transaction id we never received needs the provider's own lookup: see docs/payment-reliability-plan.md (church giving).
+    await deps.store.updateGift(id, { provider_status: "UNCERTAIN", failure_reason: "provider_uncertain" }, ["initiated"]);
   }
-  await deps.store.updateGift(id, { status: "pending", provider_transaction_id: transId, provider_status: "CREATED" }, ["initiated"]);
+  if (transId) await deps.store.updateGift(id, { status: "pending", provider_transaction_id: transId, provider_status: "CREATED" }, ["initiated"]);
   return ok({ gift_id: id, access_token: token, expires_at: row.expires_at, amount_xaf: input.amountXaf, receipt_number: null });
 }
 
@@ -260,6 +280,8 @@ async function buildView(deps: GiftDeps, gift: GiftRow): Promise<GiftView> {
   return view;
 }
 
+// an attempt younger than this may still be inside its own initiate request: it is not looked up yet
+const RECOVERY_MIN_AGE_MS = 45_000;
 const isOpenAttempt = (g: GiftRow) => g.status === "initiated" || g.status === "pending";
 const safeReason = (r: string | null | undefined) => (r ? r.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 200) || null : null);
 
@@ -277,6 +299,22 @@ export async function refreshGift(deps: GiftDeps, gift: GiftRow): Promise<GiftRo
     return reload();
   }
   const cutoff = nowMs - GIFT_LATE_LOOKBACK_HOURS * 3_600_000;
+
+  // Recover a lost transaction id. A gift marked UNCERTAIN never received Fapshi's answer, so it has no transaction id and could never be asked about. Ask Fapshi (read-only) which
+  // transaction carries THIS gift's externalId: exactly one match (same externalId, userId and amount) stores its id and the normal check below verifies status and amount.
+  // No match, several matches or a failed lookup change nothing.
+  if (!gift.provider_transaction_id && gift.provider_status === "UNCERTAIN" && deps.provider.findAttempt && nowMs - new Date(gift.created_at).getTime() > RECOVERY_MIN_AGE_MS &&
+      (isOpenAttempt(gift) || ((gift.status === "expired" || gift.status === "cancelled") && new Date(gift.created_at).getTime() > cutoff)) &&
+      (!deps.pollGate || deps.pollGate.tryAcquire(`lookup:${gift.id}`, nowMs))) {
+    const r = await deps.provider.findAttempt({ userId: gift.id, externalId: gift.external_id, amount: gift.amount_xaf }).catch((): { kind: "unknown" } => ({ kind: "unknown" }));
+    if (r.kind === "one") {
+      const saved = await deps.store.updateGift(gift.id, { provider_transaction_id: r.transId, provider_status: "CREATED" }, ["initiated", "pending", "expired", "cancelled"]);
+      deps.log("church_gift_lost_reference_recovered", { giftId: gift.id, saved });
+      if (saved) gift = { ...gift, provider_transaction_id: r.transId, provider_status: "CREATED" };
+    } else if (r.kind === "ambiguous") {
+      deps.log("church_gift_lost_reference_ambiguous", { giftId: gift.id, matches: r.count });
+    }
+  }
   const askable = !!gift.provider_transaction_id && (isOpenAttempt(gift) || ((gift.status === "expired" || gift.status === "cancelled") && new Date(gift.created_at).getTime() > cutoff));
   if (!askable) {
     // an attempt that never got a transaction id and is past its window is finished

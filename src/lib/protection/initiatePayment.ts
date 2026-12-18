@@ -9,6 +9,15 @@ import { checkProtectionEligibility } from "./checkoutEligibility";
 import { fail, ok, type Result } from "./checkoutErrors";
 import { MAX_PAYMENT_ATTEMPTS, PAYMENT_WINDOW_MINUTES, PROVIDER } from "./checkoutConstants";
 import { withinProtectionLimit } from "./checkoutRateLimit";
+// The same rule as src/lib/paymentErrors.ts isClearProviderRefusal(), kept LOCAL because this module imports nothing from outside it (paymentReliability.test.mjs asserts the copies agree).
+// Only a CLEAR refusal is a failure: not flagged uncertain, a status that proves rejection before any payment existed (400 / 401 / 403 / 422), and a message of the provider's own
+// (not the client's generic "... failed (NNN)" fallback, which means an empty / non-JSON / gateway reply). Everything else is uncertain.
+const isClearProviderRefusal = (err: unknown): boolean => {
+  const e = err as { httpStatus?: unknown; uncertain?: unknown; message?: unknown } | null | undefined;
+  if (!e || typeof e !== "object" || e.uncertain === true) return false;
+  if (typeof e.httpStatus !== "number" || ![400, 401, 403, 422].includes(e.httpStatus)) return false;
+  return typeof e.message === "string" && e.message.trim() !== "" && !/^Fapshi\b[^\n]*\bfailed \(\d{3}\)$/.test(e.message.trim());
+};
 import type { PaymentMedium, ProtectionCheckoutDeps, ProtectionPaymentRow } from "./checkoutTypes";
 
 const isUuid = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
@@ -110,7 +119,7 @@ export async function initiateProtectionPayment(
   const inserted = await deps.store.insertProtectionPayment(row);
   if (!inserted.ok) return fail("payment_already_pending"); // lost the one-live-attempt race
 
-  let transId: string;
+  let transId: string | null = null;
   try {
     const res = await deps.provider.directPay({
       amount: Number(txn.customer_total),
@@ -120,15 +129,23 @@ export async function initiateProtectionPayment(
       externalId: row.external_id,
       message: profile?.username ? `Ringo Protection — ${profile.username}` : "Ringo Protection",
     });
-    if (!res?.transId) throw new Error("no transaction id returned");
+    if (!res?.transId) throw Object.assign(new Error("no transaction id returned"), { uncertain: true });
     transId = res.transId;
   } catch (err) {
-    deps.log("protection_provider_direct_pay_failed", { transactionId: txn.id, paymentId, error: String((err as Error)?.message || err).slice(0, 160) });
-    await deps.store.updateProtectionPayment(paymentId, { status: "failed", failure_reason: "provider_error" }, ["initiated"]);
-    return fail("payment_failed");
+    const refused = isClearProviderRefusal(err);
+    deps.log("protection_provider_direct_pay_failed", { transactionId: txn.id, paymentId, uncertain: !refused, error: String((err as Error)?.message || err).slice(0, 160) });
+    if (refused) {
+      await deps.store.updateProtectionPayment(paymentId, { status: "failed", failure_reason: "provider_error" }, ["initiated"]);
+      return fail("payment_failed");
+    }
+    // The provider call did not give a clear answer (a timeout, a lost connection, a 5xx, an unreadable reply, an error we do not recognise): the request MAY have been
+    // executed and a prompt may be on the payer's phone. This is NOT a failed payment. The attempt stays live (its window already blocks a second attempt, so no second
+    // prompt can go out) and it expires on its own if nothing is ever confirmed. Only a CLEAR refusal (the provider answered with a 4xx) is a failure.
+    // Recovering a payment that was accepted but whose transaction id we never received needs the provider's own lookup: see docs/payment-reliability-plan.md (protection).
+    await deps.store.updateProtectionPayment(paymentId, { provider_status: "UNCERTAIN", failure_reason: "provider_uncertain" }, ["initiated"]);
   }
 
-  await deps.store.updateProtectionPayment(paymentId, { status: "pending", provider_transaction_id: transId, provider_status: "CREATED" }, ["initiated"]);
+  if (transId) await deps.store.updateProtectionPayment(paymentId, { status: "pending", provider_transaction_id: transId, provider_status: "CREATED" }, ["initiated"]);
 
   if (expiresAt.getTime() > new Date(order.expires_at).getTime()) {
     await deps.store.updateOrder(order.id, { expires_at: expiresAt.toISOString() }, "awaiting_payment");

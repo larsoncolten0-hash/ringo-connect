@@ -21,6 +21,10 @@ import { NextResponse } from "next/server";
 // and fapshiGetStatus() itself now sets cache: "no-store", so it isn't at
 // risk of the same thing — but keep both of those true if this ever gets
 // refactored.
+// A status check asks Fapshi up to three times (7 s each, with short pauses: about 22 s at worst) and then settles the order in the database. An explicit limit stops the host's default from cutting it short.
+// Nothing about the request itself changes.
+export const maxDuration = 30;
+
 export async function GET(request: Request, { params }: { params: { id: string } }) {
   const admin = await assertAdmin();
   if (!admin) return NextResponse.json({ error: "Forbidden" }, { status: 403 });

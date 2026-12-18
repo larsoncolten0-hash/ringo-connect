@@ -126,8 +126,9 @@ export function createSupabaseStore(admin: Admin): CheckoutStore {
       const base = () => admin.from("customer_payments").select("target_id, created_at").eq("target_type", "product_order").order("created_at", { ascending: false }).limit(limit * 4);
       const [succeeded, open, recent] = await Promise.all([
         base().eq("status", "succeeded").gte("created_at", sinceIso),
-        base().in("status", ["initiated", "pending"]).not("provider_transaction_id", "is", null),
-        base().in("status", ["expired", "cancelled"]).not("provider_transaction_id", "is", null).gte("created_at", sinceIso),
+        // an attempt whose provider answer never arrived (UNCERTAIN, no transaction id yet) is included so its id can be recovered
+        base().in("status", ["initiated", "pending"]).or("provider_transaction_id.not.is.null,provider_status.eq.UNCERTAIN"),
+        base().in("status", ["expired", "cancelled"]).or("provider_transaction_id.not.is.null,provider_status.eq.UNCERTAIN").gte("created_at", sinceIso),
       ]);
       for (const r of [succeeded, open, recent]) if (r.error) throw new Error(`customer_payments reconcile query failed (${r.error.code || "error"})`);
       const groups: string[][] = [succeeded, open, recent].map((r) => [...new Set(((r.data || []) as { target_id: string }[]).map((p) => p.target_id))]);

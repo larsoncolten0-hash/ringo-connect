@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/server";
 import { checkAndConfirmFapshiOrder } from "@/lib/musicOrderPayment";
 import { buildDeliveryDeps } from "./deps";
+import { buildMusicRecoveryDeps, hasLostReferenceShape, recoverMusicReference } from "../pay/recover";
 import { recoverPaidWithoutDelivery, retryDelivery, type DeliveryDeps } from "./engine";
 
 // The safety net behind every music purchase: finds a paid-but-undelivered song wherever it got stuck and pushes it on.
@@ -68,6 +69,37 @@ export async function confirmPendingPayments(
   return counts;
 }
 
+/** Orders whose payment request may have been accepted by Fapshi without the reference ever being stored (an uncertain start). Looks them up (read-only), attaches an unambiguous
+ *  reference, and leaves the verification to confirmPendingPayments (the SAME verified path). Bounded; nothing is marked paid here. */
+export async function recoverLostReferences(admin: ReturnType<typeof createAdminClient>, limit: number, timeBudgetMs: number): Promise<SweepSummary> {
+  const counts: SweepSummary = {};
+  const since = new Date(Date.now() - 24 * 3_600_000).toISOString();
+  const { data, error } = await admin
+    .from("music_orders")
+    .select("id, total, payment_method, payment_status, pending_fapshi_trans_id, created_at, updated_at")
+    .eq("payment_method", "mobile_money")
+    .is("pending_fapshi_trans_id", null)
+    .or("payment_status.is.null,payment_status.neq.paid")
+    .gte("updated_at", since)
+    .order("updated_at", { ascending: false })
+    .limit(100);
+  if (error) {
+    console.error("music delivery sweep: lost-reference query failed:", error.message);
+    return counts;
+  }
+  const started = Date.now();
+  const deps = buildMusicRecoveryDeps(admin);
+  let looked = 0;
+  for (const o of (data || []) as any[]) {
+    if (looked >= limit || Date.now() - started > timeBudgetMs) break;
+    if (!hasLostReferenceShape(o, Date.now())) continue;
+    looked++;
+    const r = await recoverMusicReference(deps, o).catch(() => "nothing" as const);
+    bump(counts, `lost_reference_${r}`);
+  }
+  return counts;
+}
+
 export async function retryDueDeliveries(deps: DeliveryDeps, limit: number, timeBudgetMs: number): Promise<SweepSummary> {
   const counts: SweepSummary = {};
   const orderIds = await deps.store.listDue(limit);
@@ -90,6 +122,7 @@ export async function runDeliverySweep(opts: { timeBudgetMs?: number } = {}): Pr
 
   const summary: SweepSummary = {};
   const merge = (part: SweepSummary) => Object.entries(part).forEach(([k, v]) => bump(summary, k, v));
+  merge(await recoverLostReferences(admin, 10, Math.floor(left() * 0.2)));
   merge(await confirmPendingPayments(admin, 20, Math.floor(left() * 0.4)));
   merge(await recoverPaidWithoutDelivery(deps, 10, Math.floor(left() * 0.5)));
   merge(await retryDueDeliveries(deps, 20, left()));

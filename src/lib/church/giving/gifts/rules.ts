@@ -92,6 +92,7 @@ export type GiftErrorCode =
   | "church_unavailable"
   | "rate_limited"
   | "gift_not_found"
+  | "payment_already_pending"
   | "payment_failed"
   | "server_error";
 
@@ -112,6 +113,7 @@ export const GIFT_HTTP_STATUS: Record<GiftErrorCode, number> = {
   church_unavailable: 404,
   rate_limited: 429,
   gift_not_found: 404,
+  payment_already_pending: 409,
   payment_failed: 502,
   server_error: 500,
 };

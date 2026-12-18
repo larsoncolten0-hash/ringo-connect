@@ -10,6 +10,10 @@ import { NextResponse } from "next/server";
 // request. Only applies to XAF payouts with payout_method "mobile_money" —
 // PayPal and bank payouts stay on the manual mark-paid/reject flow in
 // ../[id]/route.ts.
+// Sending a payout calls Fapshi's payout endpoint, which has no timeout of its own, then records the result. An explicit limit bounds it at the host and stops the default from cutting it short at an unknown point.
+// Nothing about the request itself changes.
+export const maxDuration = 60;
+
 export async function POST(request: Request, { params }: { params: { id: string } }) {
   const admin = await assertAdmin();
   if (!admin) return NextResponse.json({ error: "Forbidden" }, { status: 403 });

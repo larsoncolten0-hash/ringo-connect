@@ -15,6 +15,10 @@ import { applyCardBundleGrant } from "@/lib/cardBundle";
 import { defaultCurrencyForWhatsapp } from "@/lib/currency";
 import { EMAIL_EXISTS_MESSAGE, isEmailExistsError } from "@/lib/auth/createUserError";
 
+// Approving a paid signup checks the payment with Fapshi (up to about 22 s), writes several records and sends the welcome email. An explicit limit stops the host's default from cutting it short.
+// Nothing about the request itself changes.
+export const maxDuration = 60;
+
 export async function POST(request: Request, { params }: { params: { id: string } }) {
   const admin = await assertCanApproveRequests();
   if (!admin) return NextResponse.json({ error: "Forbidden" }, { status: 403 });

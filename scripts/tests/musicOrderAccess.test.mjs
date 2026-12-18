@@ -12,6 +12,7 @@ import path from "path";
 import crypto from "crypto";
 import { createRequire } from "module";
 import { fileURLToPath } from "url";
+import { PAYMENT_RELIABILITY_FILES } from "./paymentReliabilityFiles.mjs"; // Payment Reliability project: its exact files are exempt
 
 const require = createRequire(import.meta.url);
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
@@ -342,7 +343,8 @@ const ticketPage = fs.readFileSync(path.join(SRC, "app/m/[username]/ticket-pass/
 check("G3 ticket passes are untouched: still reachable by their public code, no access module involved", !/music\/access/.test(ticketPage));
 const payRoutes = ["pay/route.ts", "pay-status/route.ts"].map((f) => fs.readFileSync(path.join(SRC, "app/api/music/orders/[id]", f), "utf8"));
 check("G4 payment initiation / status routes still need only the order id (they expose status only, no order data)", payRoutes.every((s) => !/music\/access/.test(s)));
-check("G5 the pay route no longer returns the Fapshi transaction id (a boolean \"started\" instead)", /NextResponse\.json\(\{ started: true \}/.test(payRoutes[0]) && !/NextResponse\.json\(\{[^}]*transId/.test(payRoutes[0]) && !/data\.transId/.test(fs.readFileSync(path.join(SRC, "components/music/MusicStorePage.tsx"), "utf8")));
+const startSrc = fs.readFileSync(path.join(SRC, "lib/music/pay/start.ts"), "utf8"); // the route is a thin wrapper now; its answers are built in start.ts
+check("G5 the pay route never returns the Fapshi transaction id (a code and a boolean \"started\" only)", /NextResponse\.json\(out\.body/.test(payRoutes[0]) && /res\(200, "started", \{ started: true \}\)/.test(startSrc) && !/transId/.test(payRoutes[0].replace(/\/\/.*$/gm, "")) && !/body: \{[^}]*transId/.test(startSrc) && !/data\.transId/.test(fs.readFileSync(path.join(SRC, "components/music/MusicStorePage.tsx"), "utf8")));
 
 for (const f of [serverStub, sessionStub]) try { fs.unlinkSync(f); } catch { /* ignore */ }
 const failed = results.filter((x) => !x.pass);

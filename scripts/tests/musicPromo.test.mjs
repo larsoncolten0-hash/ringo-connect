@@ -81,13 +81,14 @@ await test("eligibility: a published XAF song with a price shows BOTH MTN and Or
   assert.equal(elig({ track: { available: null } }).ok, true, "available is only 'no' when explicitly false (the store's own rule)");
 });
 await test("eligibility mirrors the REAL checkout rules (read from the store, the order route and the pay route; none of them changed)", () => {
-  const store = read("src/components/music/MusicStorePage.tsx"), orders = read("src/app/api/music/orders/route.ts"), pay = read("src/app/api/music/orders/[id]/pay/route.ts");
+  // The pay route is a thin wrapper now: its rules (providers, the on/off switch, demo refusal) live in src/lib/music/pay/start.ts.
+  const store = read("src/components/music/MusicStorePage.tsx"), orders = read("src/app/api/music/orders/route.ts"), pay = read("src/lib/music/pay/start.ts");
   assert.match(store, /const paymentAvailable = currency === "XAF";/);
   assert.match(store, /\.filter\(\(tr: any\) => tr\.available !== false && !tr\.release_id && tr\.price\)/);
   assert.match(orders, /!track \|\| track\.available === false \|\| !track\.price \|\| track\.release_id/);
   assert.match(orders, /\(profile\.currency \|\| "USD"\) !== "XAF"/);
-  assert.match(pay, /\["mobile money", "orange money"\]\.includes\(medium\)/);
-  assert.match(pay, /!settings\.fapshiEnabled/); assert.match(pay, /is_demo/);
+  assert.match(pay, /MEDIA = \["mobile money", "orange money"\]/); assert.match(pay, /MEDIA\.includes\(medium\)/);
+  assert.match(pay, /!\(await deps\.fapshiEnabled\(\)\)/); assert.match(pay, /is_demo/);
   const checkout = read("src/components/music/MusicSongCheckout.tsx");
   assert.match(checkout, /\[\["mobile money", c\.mtn\], \["orange money", c\.orange\]\]/, "the checkout always lists both providers");
 });

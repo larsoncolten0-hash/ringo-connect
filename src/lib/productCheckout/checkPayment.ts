@@ -40,6 +40,8 @@ export function normalizeProviderStatus(status: ProviderStatus | string | null |
 
 // eslint-disable-next-line no-control-regex
 const safeReason = (r: string | null | undefined) => (r ? r.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 200) || null : null);
+// an attempt younger than this may still be inside its own initiate request: it is not looked up yet
+const RECOVERY_MIN_AGE_MS = 45_000;
 const isLive = (p: PaymentRow, nowMs: number) => (p.status === "initiated" || p.status === "pending") && new Date(p.expires_at).getTime() > nowMs;
 
 export async function checkProductPayment(deps: CheckoutDeps, orderId: string): Promise<Result<PaymentStatusView>> {
@@ -73,9 +75,36 @@ export async function checkProductPayment(deps: CheckoutDeps, orderId: string): 
 
   if (found.order.status === "payment_review") return build("review", { code: "payment_review" });
 
+  const cutoff = nowMs - LATE_CONFIRMATION_LOOKBACK_HOURS * 3_600_000;
+
+  // 1b. Recover a lost transaction id. An attempt marked UNCERTAIN never received Fapshi's answer, so it has no transaction id and the checks below could never ask about it.
+  //     Ask Fapshi (read-only) which transaction carries THIS attempt's externalId. Exactly one match (same externalId, userId and amount) stores its id; the normal check below
+  //     then verifies status and amount before anything is settled. No match, several matches or a failed lookup change nothing: the attempt stays as it was.
+  if (deps.provider.findAttempt) {
+    const lost = payments
+      .filter(
+        (p) =>
+          !p.provider_transaction_id &&
+          p.provider_status === "UNCERTAIN" &&
+          nowMs - new Date(p.created_at).getTime() > RECOVERY_MIN_AGE_MS &&
+          (p.status === "initiated" || p.status === "pending" || ((p.status === "expired" || p.status === "cancelled") && new Date(p.created_at).getTime() > cutoff))
+      )
+      .slice(0, 2);
+    for (const p of lost) {
+      if (deps.pollGate && !deps.pollGate.tryAcquire(`lookup:${p.id}`, nowMs)) continue;
+      const r = await deps.provider.findAttempt({ userId: found.order.id, externalId: p.external_id, amount: Number(p.amount) }).catch((): { kind: "unknown" } => ({ kind: "unknown" }));
+      if (r.kind === "one") {
+        const saved = await deps.store.updatePayment(p.id, { provider_transaction_id: r.transId, provider_status: "CREATED" }, ["initiated", "pending", "expired", "cancelled"]);
+        deps.log("product_lost_reference_recovered", { paymentId: p.id, saved });
+      } else if (r.kind === "ambiguous") {
+        deps.log("product_lost_reference_ambiguous", { paymentId: p.id, matches: r.count });
+      }
+    }
+    if (lost.length) payments = await deps.store.listPayments(orderId);
+  }
+
   // 2. Ask the provider about open attempts and recently expired/cancelled ones (a late confirmation
   //    is still real money).
-  const cutoff = nowMs - LATE_CONFIRMATION_LOOKBACK_HOURS * 3_600_000;
   const candidates = payments
     .filter(
       (p) =>

@@ -9,6 +9,10 @@ import { NextResponse } from "next/server";
 // re-validates the scanner session on every single scan (not just once at
 // page load) — a session revoked mid-event must stop working on its very
 // next scan, not whenever the page next happens to reload.
+// A scan can confirm a Mobile Money music order with Fapshi (up to about 22 s) and then deliver the song by email, like the music order routes. An explicit limit stops the host's default from cutting it short.
+// Nothing about the request itself changes.
+export const maxDuration = 60;
+
 export const dynamic = "force-dynamic";
 
 // TicketPassView.tsx's QR encodes the ticket's own full pass URL (e.g.

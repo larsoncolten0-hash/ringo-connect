@@ -5,6 +5,10 @@ import { getPlatformSettings } from "@/lib/platformSettings";
 import { recordAudit } from "@/lib/adminAudit";
 import { NextResponse } from "next/server";
 
+// A payment request may wait on Fapshi (its own timeout is 20 s) after several database reads. An explicit limit stops the host's default from cutting it short,
+// which the customer would see as an unexplained failure while a prompt may already be on their phone. Same value as the signup pay route. Nothing about the request itself changes.
+export const maxDuration = 30;
+
 // Admin-only, deliberately not assertCanApproveRequests — a super
 // creator only ever reviews /get-started-affiliate requests, where
 // paying online is mandatory before the request exists at all, so

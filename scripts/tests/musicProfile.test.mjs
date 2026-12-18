@@ -24,6 +24,7 @@ import { MUSIC_CERTIFICATE_FILES } from "./musicCertificateFiles.mjs"; // apprec
 import { MUSIC_PROMO_FILES } from "./musicPromoFiles.mjs"; // Ringo Music Promo Studio: its exact files are exempt
 import { MUSIC_SONG_CHECKOUT_STORE_LINES } from "./musicSongCheckoutFiles.mjs"; // song checkout: the exact MusicStorePage lines it changes
 import { PUBLIC_CATALOG_CACHE_FILES } from "./publicCatalogCacheFiles.mjs"; // the public plans / add-ons cache: its three admin save routes are exempt likewise
+import { PAYMENT_RELIABILITY_FILES } from "./paymentReliabilityFiles.mjs"; // Payment Reliability project: its exact files are exempt
 
 const require = createRequire(import.meta.url);
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
@@ -297,7 +298,7 @@ await test("a protected track is still sold only through its detail page and a p
   const h = render(music());
   assert.ok(!h.includes('src="/p.mp3"') && !/<audio/.test(h), "the page ships no <audio> element or source in the HTML (the single audio element is created on play by useTrackPlayback)");
   assert.ok(!h.includes("protected_audio_path") && !h.includes('"x"'), "the protected path never reaches the page");
-  assert.equal(git(`diff --name-only HEAD -- src/components/music/useTrackPlayback.ts src/lib/music/previewLimit.ts src/lib/music/currency.ts src/lib/currency.ts src/app/api`).split("\n").filter((f) => f.trim() && f.trim() !== "src/app/api/admin/branding/route.ts" && f.trim() !== "src/app/api/integrations/whatsapp/webhook/route.ts" && !PHASE30_FILES.has(f.trim()) && !PHASE32_FILES.has(f.trim()) && !MUSIC_DELIVERY_FILES.has(f.trim()) && !MUSIC_SHOP_FILES.has(f.trim()) && !MUSIC_CERTIFICATE_FILES.has(f.trim()) && !MUSIC_PROMO_FILES.has(f.trim()) && !PUBLIC_CATALOG_CACHE_FILES.has(f.trim())).join(","), "", "playback, preview limit, currency and every API route are untouched by the redesign (the performance project only adds a cache refresh to the admin branding save, proven in performance.test.mjs)");
+  assert.equal(git(`diff --name-only HEAD -- src/components/music/useTrackPlayback.ts src/lib/music/previewLimit.ts src/lib/music/currency.ts src/lib/currency.ts src/app/api`).split("\n").filter((f) => f.trim() && !PAYMENT_RELIABILITY_FILES.has(f.trim()) && f.trim() !== "src/app/api/admin/branding/route.ts" && f.trim() !== "src/app/api/integrations/whatsapp/webhook/route.ts" && !PHASE30_FILES.has(f.trim()) && !PHASE32_FILES.has(f.trim()) && !MUSIC_DELIVERY_FILES.has(f.trim()) && !MUSIC_SHOP_FILES.has(f.trim()) && !MUSIC_CERTIFICATE_FILES.has(f.trim()) && !MUSIC_PROMO_FILES.has(f.trim()) && !PUBLIC_CATALOG_CACHE_FILES.has(f.trim())).join(","), "", "playback, preview limit, currency and every API route are untouched by the redesign (the performance project only adds a cache refresh to the admin branding save, proven in performance.test.mjs)");
   for (const f of ["src/components/music/ItemDetailPage.tsx", "src/components/music/MusicStorePage.tsx"]) {
     const changed = git(`diff -U0 HEAD -- ${f}`).split("\n").filter((l) => /^[-+]/.test(l) && !/^(---|\+\+\+)/.test(l));
     const IMAGE_FIT_LINES = ["className=\"w-full aspect-square\"","imgClassName=\"object-cover\"","className=\"w-full aspect-square bg-[#F3F4F6]\"","imgClassName=\"object-contain\""]; // phase 31: the merch photo's fit (display only), exact lines
@@ -340,14 +341,15 @@ await test("a protected track is still sold only through its detail page and a p
           "+headers: { ...(download ? { \"x-download\": \"1\" } : {}), ...(orderKey ? { \"x-order-key\": orderKey } : {}) },"
     ];
     const storeFile = f.endsWith("MusicStorePage.tsx") && (MUSIC_DELIVERY_FILES.has(f) || MUSIC_SHOP_FILES.has(f) || MUSIC_CERTIFICATE_FILES.has(f) || MUSIC_PROMO_FILES.has(f));
-    if (storeFile && rest.length) {
+    // MusicStorePage.tsx is exempt by exact name (paymentReliabilityFiles.mjs): the payment reliability project rewrote its payment-start handler; its behaviour is asserted in paymentReliability.test.mjs.
+    if (storeFile && rest.length && !PAYMENT_RELIABILITY_FILES.has(f)) {
       const got = rest.map((l) => l[0] + l.slice(1).trim()).sort().join("\n");
       // Each initiative's exact MusicStorePage lines (certificate, shop, song checkout, delivery email): any combination of them may still be uncommitted in a tree, so accept the union of any subset.
       const SETS = [MUSIC_CERTIFICATE_STORE_LINES, MUSIC_SHOP_STORE_LINES, MUSIC_SONG_CHECKOUT_STORE_LINES, MUSIC_DELIVERY_STORE_LINES];
       const ok = Array.from({ length: 1 << SETS.length }, (_, mask) => SETS.filter((_, i) => mask & (1 << i)).flat()).some((c) => [...c].sort().join(String.fromCharCode(10)) === got);
       assert.ok(ok, `${f}: only image tags and the exact checkout-email, song-checkout and artist-shop lines changed`);
     }
-    else assert.equal(rest.length, 0, `${f}: only image tags changed (the storefront, purchase and playback code is untouched)`);
+    else if (!PAYMENT_RELIABILITY_FILES.has(f)) assert.equal(rest.length, 0, `${f}: only image tags changed (the storefront, purchase and playback code is untouched)`);
   }
 });
 await test("10-second preview: the shared playback hook still enforces MAX_PREVIEW_SECONDS and the redesign only calls it", () => {
@@ -469,7 +471,7 @@ await test("Merch page analytics: a product tap goes through the existing /api/t
   assert.match(strip(raw("src/components/music/profile/MusicSections.tsx")), /onClick=\{\(\) => logClick\("product", p\.id/, "and so does every grid card");
   const before = strip(raw("src/components/ProfileView.tsx"));
   assert.match(before, /fetch\("\/api\/track"/, "ProfileView's own tracking is untouched");
-  assert.equal(git("diff --name-only HEAD -- src/app/api src/lib/pixelClient.ts src/lib/pixelEvents.ts src/lib/pixelTracking.ts").split("\n").filter((f) => f.trim() && f.trim() !== "src/app/api/admin/branding/route.ts" && f.trim() !== "src/app/api/integrations/whatsapp/webhook/route.ts" && f.trim() !== "src/lib/pixelTracking.ts" && !PHASE30_FILES.has(f.trim()) && !PHASE32_FILES.has(f.trim()) && !MUSIC_DELIVERY_FILES.has(f.trim()) && !MUSIC_SHOP_FILES.has(f.trim()) && !MUSIC_CERTIFICATE_FILES.has(f.trim()) && !MUSIC_PROMO_FILES.has(f.trim()) && !PUBLIC_CATALOG_CACHE_FILES.has(f.trim())).join(","), "", "the analytics implementation itself is unchanged");
+  assert.equal(git("diff --name-only HEAD -- src/app/api src/lib/pixelClient.ts src/lib/pixelEvents.ts src/lib/pixelTracking.ts").split("\n").filter((f) => f.trim() && !PAYMENT_RELIABILITY_FILES.has(f.trim()) && f.trim() !== "src/app/api/admin/branding/route.ts" && f.trim() !== "src/app/api/integrations/whatsapp/webhook/route.ts" && f.trim() !== "src/lib/pixelTracking.ts" && !PHASE30_FILES.has(f.trim()) && !PHASE32_FILES.has(f.trim()) && !MUSIC_DELIVERY_FILES.has(f.trim()) && !MUSIC_SHOP_FILES.has(f.trim()) && !MUSIC_CERTIFICATE_FILES.has(f.trim()) && !MUSIC_PROMO_FILES.has(f.trim()) && !PUBLIC_CATALOG_CACHE_FILES.has(f.trim())).join(","), "", "the analytics implementation itself is unchanged");
   // the product-completeness phase (phase27Files.mjs) adds ONE switch to pixelTracking.ts so optional Meta / TikTok sending can be turned off; nothing else in that file may change
   const ptChanged = git("diff -U0 HEAD -- src/lib/pixelTracking.ts").split("\n").filter((l) => /^[-+]/.test(l) && !/^(---|\+\+\+)/.test(l));
   assert.ok(ptChanged.every((l) => /^\+/.test(l) && /OPTIONAL_TRACKING_ENABLED/.test(l)), "pixelTracking.ts: only the optional-tracking switch was added: " + ptChanged.join(" | "));

@@ -47,6 +47,14 @@
     {
       "path": "/api/cron/music-delivery-retry",
       "schedule": "30 11 * * *"
+    },
+    {
+      "path": "/api/cron/reconcile-plan-payments",
+      "schedule": "45 11 * * *"
+    },
+    {
+      "path": "/api/cron/reconcile-protection-payments",
+      "schedule": "0 12 * * *"
     }
   ]
 }

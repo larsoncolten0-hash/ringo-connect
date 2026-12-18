@@ -331,6 +331,51 @@ function makeWorld(opts = {}) {
     check("order stays awaiting_payment", db.orders.get(order.id).status === "awaiting_payment");
   }
 
+  // ---------------------------------------------------------------- 6b. (payment reliability, D5) an UNCERTAIN provider outcome is not a failed payment
+  {
+    const pay = { phone: "677123456", medium: "mobile money" };
+    const uncertain = [
+      ["a timeout", Object.assign(new Error("Fapshi took too long to respond (apikey=abc123)"), { name: "FapshiApiError", uncertain: true })],
+      ["a lost connection", Object.assign(new Error("Could not reach Fapshi"), { name: "FapshiApiError", uncertain: true })],
+      ["an HTTP 502", Object.assign(new Error("Fapshi direct-pay failed (502)"), { name: "FapshiApiError", httpStatus: 502, uncertain: true })],
+      ["an error we do not recognise", new TypeError("x is not a function")],
+      // Final verification: AMBIGUOUS 4xx answers (not proof that nothing was created) and gateway / empty replies behave exactly like a timeout.
+      ["an HTTP 409 with a message", Object.assign(new Error("Conflict (apikey=abc123)"), { name: "FapshiApiError", httpStatus: 409, uncertain: false })],
+      ["an HTTP 429 with a message", Object.assign(new Error("Too many requests"), { name: "FapshiApiError", httpStatus: 429, uncertain: false })],
+      ["an HTTP 429 with no message (gateway)", Object.assign(new Error("Fapshi direct-pay failed (429)"), { name: "FapshiApiError", httpStatus: 429, uncertain: false })],
+      ["an HTTP 404 with a message", Object.assign(new Error("Not found"), { name: "FapshiApiError", httpStatus: 404, uncertain: false })],
+      ["an HTTP 499", Object.assign(new Error("Client closed request"), { name: "FapshiApiError", httpStatus: 499, uncertain: false })],
+      ["a 403 gateway page (generic text)", Object.assign(new Error("Fapshi direct-pay failed (403)"), { name: "FapshiApiError", httpStatus: 403, uncertain: false })],
+      ["an empty 400 reply (generic text)", Object.assign(new Error("Fapshi direct-pay failed (400)"), { name: "FapshiApiError", httpStatus: 400, uncertain: false })],
+      ["an HTTP 504 gateway timeout", Object.assign(new Error("Fapshi direct-pay failed (504)"), { name: "FapshiApiError", httpStatus: 504, uncertain: true })],
+    ];
+    for (const [label, err] of uncertain) {
+      let attempts = 0;
+      const world = makeWorld({ providerScript: { directPay: async () => { attempts++; throw err; }, getStatus: async () => ({ status: "CREATED", amount: null }) } });
+      const order = world.seedOrder();
+      const created = await createProtectionTransaction(world.deps, order.id);
+      const r = await initiateProtectionPayment(world.deps, created.data.id, pay);
+      check(`D5 protection (${label}): NOT payment_failed: answered pending, no provider text`, r.ok === true && r.data.status === "pending" && !JSON.stringify(r).includes("apikey"), JSON.stringify(r));
+      const p = world.db.payments[0];
+      check(`D5 protection (${label}): the attempt stays live (initiated), marked UNCERTAIN, no transaction id, never failed`, world.db.payments.length === 1 && p.status === "initiated" && !p.provider_transaction_id && p.provider_status === "UNCERTAIN" && p.failure_reason === "provider_uncertain", JSON.stringify(p));
+      const again = await initiateProtectionPayment(world.deps, created.data.id, pay);
+      check(`D5 protection (${label}): a retry while it could still complete is refused (payment_already_pending): NO second provider request`, again.ok === false && again.code === "payment_already_pending" && attempts === 1 && world.db.payments.length === 1, JSON.stringify(again));
+      const st = await checkProtectionPayment(world.deps, created.data.id);
+      check(`D5 protection (${label}): the status is PENDING, not failed`, st.ok === true && st.data.status === "pending", JSON.stringify(st));
+      world.clock.t += 16 * 60000;
+      const st2 = await checkProtectionPayment(world.deps, created.data.id);
+      check(`D5 protection (${label}): once its window passes with nothing confirmed it is EXPIRED, not failed`, st2.ok === true && st2.data.status === "expired", JSON.stringify(st2));
+      world.setProvider({ directPay: async () => { attempts++; return { transId: "fake-trans-ok" }; }, getStatus: async () => ({ status: "CREATED", amount: null }) });
+      const retry = await initiateProtectionPayment(world.deps, created.data.id, pay);
+      check(`D5 protection (${label}): ...and only then may the customer try again`, retry.ok === true && attempts === 2, JSON.stringify(retry));
+    }
+    const refusedWorld = makeWorld({ providerScript: { directPay: async () => { throw Object.assign(new Error("Fapshi refused"), { name: "FapshiApiError", httpStatus: 400, uncertain: false }); }, getStatus: async () => ({ status: "CREATED", amount: null }) } });
+    const refusedOrder = refusedWorld.seedOrder();
+    const refusedTxn = await createProtectionTransaction(refusedWorld.deps, refusedOrder.id);
+    const refused = await initiateProtectionPayment(refusedWorld.deps, refusedTxn.data.id, pay);
+    check("D5 protection: a CLEAR refusal (HTTP 4xx) is still an immediate, recorded failure", refused.ok === false && refused.code === "payment_failed" && refusedWorld.db.payments[0].status === "failed" && refusedWorld.db.payments[0].failure_reason === "provider_error", JSON.stringify(refused));
+  }
+
   // ---------------------------------------------------------------- 7. Duplicate callback / repeated poll is idempotent
   {
     const { deps, seedOrder, db } = makeWorld();

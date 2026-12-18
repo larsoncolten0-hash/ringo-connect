@@ -1,8 +1,13 @@
 import { createClient, createAdminClient } from "@/lib/supabase/server";
-import { fapshiDirectPay } from "@/lib/fapshi";
+import { startPlanPayment, type PlanPayResult } from "@/lib/billing/fapshiPlanPayment";
+import { buildPlanPayDeps } from "@/lib/billing/fapshiPlanPaymentStore";
 import { getPlatformSettings } from "@/lib/platformSettings";
 import { isPaidPlan } from "@/lib/pricing";
 import { NextResponse } from "next/server";
+
+// A payment request may wait on Fapshi (its own timeout is 20 s) after several database reads. An explicit limit stops the host's default from cutting it short,
+// which the customer would see as an unexplained failure while a prompt may already be on their phone. Same value as the signup pay route. Nothing about the request itself changes.
+export const maxDuration = 30;
 
 export async function POST(request: Request) {
   const supabase = createClient();
@@ -41,31 +46,21 @@ export async function POST(request: Request) {
   if (!plan) return NextResponse.json({ error: "Plan not found" }, { status: 404 });
   const amount = Number(interval === "yearly" ? plan.price_xaf_yearly : plan.price_xaf);
 
-  try {
-    const result = await fapshiDirectPay({
-      amount,
+  // The payment itself is started by startPlanPayment (src/lib/billing/fapshiPlanPayment.ts): an open attempt is resumed instead of repeated, the attempt is recorded before Fapshi is asked,
+  // an uncertain outcome is never reported as a failure, and provider text never reaches the browser. The Fapshi call and its arguments (including the externalId) are exactly what this route always sent.
+  const outcome = await startPlanPayment(buildPlanPayDeps(admin), {
+    userId: user.id,
+    planName: planName,
+    interval: interval,
+    amount: amount,
+    directPay: {
+      amount: amount,
       phone,
       medium,
       userId: user.id,
-      // Fapshi requires externalId to match ^[a-zA-Z0-9\-_]{1,100}$ — no
-      // colons. Underscore separators keep it splittable/readable.
       externalId: `${user.id}_${planName}_${interval}`,
       message: `Ringo Connect — ${planName} plan (${interval})`,
-    });
-
-    await admin.from("payment_transactions").insert({
-      user_id: user.id,
-      provider: "fapshi",
-      provider_transaction_id: result.transId,
-      plan_name: planName,
-      billing_interval: interval,
-      amount,
-      currency: "XAF",
-      status: "pending",
-    });
-
-    return NextResponse.json({ transId: result.transId });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || "Payment could not be started" }, { status: 502 });
-  }
+    },
+  }).catch((): PlanPayResult => ({ status: 503, body: { code: "temporarily_unavailable", error: "Payment could not be started right now. Please try again in a moment." } }));
+  return NextResponse.json(outcome.body, { status: outcome.status, headers: { "Cache-Control": "private, no-store" } });
 }

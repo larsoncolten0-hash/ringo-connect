@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { classifyPayResponse, classifyPayStatus } from "@/lib/music/pay/clientOutcome";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, ShoppingCart, X, Plus, Minus, Play, Pause, Download, Check, Loader2, Heart, Smartphone, Ticket as TicketIcon } from "lucide-react";
@@ -92,6 +93,14 @@ export default function MusicStorePage({ profile }: { profile: any }) {
   // doesn't wrongly promise automatic unlocking for a transaction that
   // has already permanently failed.
   const [mmTerminalFailure, setMmTerminalFailure] = useState(false);
+  // True while a payment request MAY exist but is not confirmed (the request got no clear answer): the customer is told we are checking, and is never offered a second payment.
+  const [mmUncertain, setMmUncertain] = useState(false);
+  const [mmChecking, setMmChecking] = useState(false);
+  // True when a payment was collected but could not be matched to this order: no retry and no check is offered, only the explanation.
+  const [mmReview, setMmReview] = useState(false);
+  // Synchronous guards (state updates are asynchronous, so two quick taps could both pass a state check).
+  const payInFlight = useRef(false);
+  const placeInFlight = useRef(false);
   const [placedOrder, setPlacedOrder] = useState<{ id: string; order_number: number } | null>(null);
   // The random credential the server hands this browser once at checkout (see src/lib/music/access). Held in memory only, sent
   // with the order poll and the Play/Download calls, and added to the receipt link — the order id alone no longer opens them.
@@ -201,6 +210,8 @@ export default function MusicStorePage({ profile }: { profile: any }) {
       setError(t.music.emailRequiredError);
       return;
     }
+    if (placeInFlight.current) return;
+    placeInFlight.current = true;
     setSubmitting(true);
     try {
       const res = await fetch("/api/music/orders", {
@@ -244,44 +255,109 @@ export default function MusicStorePage({ profile }: { profile: any }) {
     } catch {
       setError(t.restaurant.orderFailedError);
     } finally {
+      placeInFlight.current = false;
       setSubmitting(false);
     }
   };
 
   const startMobileMoneyPayment = async (orderId: string) => {
+    // One payment request at a time. A second tap, the retry button and a re-render must never send a second request: the server also refuses it,
+    // but the cheapest safeguard is not to send it.
+    if (payInFlight.current) return;
+    payInFlight.current = true;
     setStep("mm-processing");
     setMmError("");
     setMmTerminalFailure(false);
+    setMmUncertain(false);
+    setMmReview(false);
     try {
-      const res = await fetch(`/api/music/orders/${orderId}/pay`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: (payPhone.trim() || phone.trim()), medium }),
-      });
-      const data = await res.json();
-      if (data.code === "demo_checkout_disabled") {
-        // This IS a real error the fan needs to see — a demo storefront's
-        // "confirmation" screen would otherwise look exactly like a real
-        // pending order, which is precisely what must never happen here.
-        setMmError(t.demo.checkoutDisabledBody);
-        setStep("mm-error");
-        return;
+      let httpStatus: number | null = null;
+      let body: unknown = null;
+      try {
+        const res = await fetch(`/api/music/orders/${orderId}/pay`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phone: (payPhone.trim() || phone.trim()), medium }),
+        });
+        httpStatus = res.status;
+        // An HTML error page, an empty reply or a cut-off response is "no JSON", never a crash and never proof of failure.
+        body = await res.json().catch(() => null);
+      } catch {
+        httpStatus = null; // offline, aborted or blocked: the request may or may not have arrived
       }
-      if (!res.ok || !data.started) {
-        // Couldn't even start the charge (Fapshi disabled, bad number,
-        // etc.) — never trap the fan here. Fall back to the same
-        // "pending confirmation" path a declared cash/card order already
-        // uses, so checkout still completes.
+      // The customer is told the payment failed ONLY when it is confirmed that nothing was sent (src/lib/music/pay/clientOutcome.ts).
+      const outcome = classifyPayResponse(httpStatus, body);
+      switch (outcome.kind) {
+        case "demo":
+          // This IS a real error the fan needs to see: a demo storefront's confirmation screen would otherwise look exactly like a real pending order.
+          setMmError(t.demo.checkoutDisabledBody);
+          setStep("mm-error");
+          return;
+        case "paid":
+          setStep("confirmation");
+          return;
+        case "started":
+          pollPayStatus(orderId);
+          return;
+        case "not_started":
+          // Confirmed: nothing was sent. Say so plainly and offer a retry: no silent fall-back to the "pending confirmation" screen.
+          setMmError(
+            outcome.reason === "unavailable" ? t.music.mobileMoneyNotStartedUnavailable : outcome.reason === "try_again" ? t.music.mobileMoneyNotStartedTryAgain : t.music.mobileMoneyNotStartedRejected
+          );
+          setStep("mm-error");
+          return;
+        case "review":
+          setMmReview(true);
+          setMmError(t.music.mobileMoneyReview);
+          setStep("mm-error");
+          return;
+        default:
+          // Uncertain: a payment request may exist. Say we are checking, do NOT offer "pay again", and follow the existing attempt.
+          setMmUncertain(true);
+          setMmError(t.music.mobileMoneyCheckingBody);
+          setStep("mm-error");
+          pollPayStatus(orderId);
+      }
+    } finally {
+      payInFlight.current = false;
+    }
+  };
+
+  // One explicit check of the existing attempt (the "Check my payment" button). It only reads; it can never start a payment.
+  const checkPaymentNow = async () => {
+    if (!placedOrder || mmChecking) return;
+    setMmChecking(true);
+    try {
+      let httpStatus: number | null = null;
+      let body: unknown = null;
+      try {
+        const res = await fetch(`/api/music/orders/${placedOrder.id}/pay-status`, { cache: "no-store" });
+        httpStatus = res.status;
+        body = await res.json().catch(() => null);
+      } catch {
+        httpStatus = null;
+      }
+      const verdict = classifyPayStatus(httpStatus, body);
+      if (verdict === "paid") {
+        clearInterval(pollTimer.current);
         setStep("confirmation");
-        return;
+      } else if (verdict === "failed") {
+        clearInterval(pollTimer.current);
+        setMmTerminalFailure(true);
+        setMmUncertain(false);
+        setMmError(t.music.mobileMoneyFailed);
+      } else if (verdict === "pending") {
+        setMmError(t.music.mobileMoneyStillWaiting);
+      } else {
+        setMmError(t.music.mobileMoneyCheckingBody);
       }
-      pollPayStatus(orderId);
-    } catch {
-      setStep("confirmation");
+    } finally {
+      setMmChecking(false);
     }
   };
 
   const pollPayStatus = (orderId: string) => {
+    clearInterval(pollTimer.current); // a retry must not leave the previous poll running beside the new one
     pollAttempts.current = 0;
     pollTimer.current = setInterval(async () => {
       pollAttempts.current += 1;
@@ -294,6 +370,7 @@ export default function MusicStorePage({ profile }: { profile: any }) {
         } else if (data.status === "FAILED" || data.status === "EXPIRED") {
           clearInterval(pollTimer.current);
           setMmTerminalFailure(true);
+          setMmUncertain(false); // Fapshi's own final verdict: this attempt can no longer succeed
           setMmError(t.music.mobileMoneyFailed);
           setStep("mm-error");
         } else if (pollAttempts.current > 40) {
@@ -306,6 +383,7 @@ export default function MusicStorePage({ profile }: { profile: any }) {
           // as long as that screen is open — no artist confirmation ever
           // required for a Mobile Money order that eventually does clear.
           clearInterval(pollTimer.current);
+          setMmUncertain(false); // after the fast window a retry is offered again; the server still refuses a second prompt while an attempt is open
           setMmError(t.music.mobileMoneyTimeout);
           setStep("mm-error");
         }
@@ -596,17 +674,41 @@ export default function MusicStorePage({ profile }: { profile: any }) {
 
       {step === "mm-error" && (
         <div className="min-h-[70vh] flex flex-col items-center justify-center px-4 text-center gap-4">
-          <p className="text-sm px-3.5 py-2.5 rounded-card max-w-xs" style={{ backgroundColor: "#FEE2E2", color: "#991B1B" }}>
+          {mmUncertain && (
+            <>
+              <span className="w-16 h-16 rounded-full flex items-center justify-center" style={{ backgroundColor: `${accent}22` }}>
+                <Smartphone size={26} style={{ color: accent }} />
+              </span>
+              <p className="font-display text-lg font-bold">{t.music.mobileMoneyCheckingTitle}</p>
+            </>
+          )}
+          <p
+            role={mmUncertain || mmReview ? "status" : "alert"}
+            className="text-sm px-3.5 py-2.5 rounded-card max-w-xs"
+            style={mmUncertain || mmReview ? { backgroundColor: `${accent}14`, color: "inherit" } : { backgroundColor: "#FEE2E2", color: "#991B1B" }}
+          >
             {mmError}
           </p>
           <div className="flex flex-col gap-2 w-full max-w-xs">
-            <button
-              onClick={() => placedOrder && startMobileMoneyPayment(placedOrder.id)}
-              className="py-3 rounded-full text-sm font-semibold text-white"
-              style={{ backgroundColor: accent }}
-            >
-              {t.music.mobileMoneyRetry}
-            </button>
+            {mmReview ? null : mmUncertain ? (
+              // While a payment may still be open there is deliberately NO "try again": checking is the only action that can never charge twice.
+              <button
+                onClick={checkPaymentNow}
+                disabled={mmChecking}
+                className="py-3 rounded-full text-sm font-semibold text-white disabled:opacity-60"
+                style={{ backgroundColor: accent }}
+              >
+                {mmChecking ? t.music.mobileMoneyChecking : t.music.mobileMoneyCheckNow}
+              </button>
+            ) : (
+              <button
+                onClick={() => placedOrder && startMobileMoneyPayment(placedOrder.id)}
+                className="py-3 rounded-full text-sm font-semibold text-white"
+                style={{ backgroundColor: accent }}
+              >
+                {t.music.mobileMoneyRetry}
+              </button>
+            )}
             <button onClick={() => setStep("confirmation")} className="py-2.5 text-sm font-medium" style={{ opacity: 0.6 }}>
               {mmTerminalFailure ? t.music.mobileMoneyContinueAnyway : t.music.mobileMoneyContinueChecking}
             </button>

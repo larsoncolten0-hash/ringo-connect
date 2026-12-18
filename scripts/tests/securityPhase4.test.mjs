@@ -64,10 +64,13 @@ test("the confirmation checks the binding BEFORE it marks the order paid or crea
   assert.match(src.slice(bind, bind + 400), /return "FAILED";/);
 });
 test("the pay route still stamps the transaction with the order's own id and amount (the values the binding checks)", () => {
-  const pay = read("src/app/api/music/orders/[id]/pay/route.ts");
-  assert.match(pay, /externalId: `music-order-\$\{params\.id\}`/);
-  assert.match(pay, /userId: params\.id/);
-  assert.match(pay, /amount: Math\.round\(Number\(order\.total\)\)/);
+  // The route is a thin wrapper; the stamping lives in src/lib/music/pay/start.ts (each attempt gets music-order-<id>-<suffix>, which the binding accepts).
+  const route = read("src/app/api/music/orders/[id]/pay/route.ts");
+  assert.match(route, /startMusicPayment\(/);
+  const pay = read("src/lib/music/pay/start.ts");
+  assert.match(pay, /externalId = musicOrderAttemptExternalId\(orderId, /);
+  assert.match(pay, /userId: orderId/);
+  assert.match(pay, /const amount = Math\.round\(Number\(order\.total\)\)/);
 });
 test("music_sale_earnings is still created in exactly one place", () => {
   const hits = [];

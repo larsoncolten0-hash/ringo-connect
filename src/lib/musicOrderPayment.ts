@@ -66,12 +66,19 @@ export async function checkAndConfirmFapshiOrder(
     // call whose UPDATE actually changes the row gets a result back, so only
     // that one sends the "Payment received" push/bell below — otherwise the
     // artist got one notification per overlapping poll for a single sale.
-    const { data: claimed } = await admin
+    const { data: claimed, error: claimError } = await admin
       .from("music_orders")
       .update({ payment_status: "paid", ...(hasPhysicalItem ? {} : { status: "completed" }) })
       .eq("id", order.id)
       .or("payment_status.is.null,payment_status.neq.paid")
       .select("id");
+    // Fapshi confirmed the payment but the order could NOT be recorded as paid. Nothing that depends on "paid" may happen yet (earnings row, receipt email, MP3
+    // delivery, push): doing it now would leave an unpaid order with a sale, a receipt and a delivered song behind it. Stop here; the next check (the fan's
+    // poll, the order poll, the sweep) repeats this whole step, which is idempotent, so the payment is applied exactly once when the write works.
+    if (claimError) {
+      console.error(`music order ${order.id}: payment confirmed by Fapshi but the order could not be marked paid (${claimError.code ?? "error"}); will be retried`);
+      throw new Error("music order could not be marked paid");
+    }
     const justPaid = (claimed?.length ?? 0) > 0;
 
     if (profile?.user_id) {

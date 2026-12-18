@@ -166,7 +166,9 @@ function makeWorld(opts = {}) {
   const provider = {
     calls: [], statuses: new Map(), failDirect: false, failStatus: false, statusCalls: 0,
     async directPay(p) {
-      if (this.failDirect) throw new Error("provider secret detail: apikey=abc123");
+      this.attempts = (this.attempts || 0) + 1; // every call that reaches the provider, answered or not
+      if (this.failDirect) throw Object.assign(new Error("provider secret detail: apikey=abc123"), { name: "FapshiApiError", httpStatus: 400, uncertain: false }); // a CLEAR refusal: the provider answered with a 4xx
+      if (this.directError) throw this.directError; // any other error is judged by the shared rule: uncertain unless it is a clear 4xx
       const transId = `TX-${++tx}`;
       this.calls.push(p);
       this.statuses.set(transId, { status: "CREATED", amount: p.amount });
@@ -360,6 +362,48 @@ function clock0(w) { return w.clock.t; }
   for (let i = 0; i < C.MAX_PAYMENT_ATTEMPTS; i++) await initiateProductPayment(w.deps, co.id, goodPay());
   w.provider.failDirect = false;
   check("pay: attempts per order are capped", codeOf(await initiateProductPayment(w.deps, co.id, goodPay())) === "too_many_payment_attempts" && w.db.payments.length === C.MAX_PAYMENT_ATTEMPTS);
+
+  // Payment reliability (D5): an UNCERTAIN provider outcome is NOT a failed payment. The request may have been executed, so the attempt stays live, nothing is
+  // reported as failed, and no second prompt can go out while the first could still complete.
+  const uncertainCases = [
+    ["a timeout", Object.assign(new Error("Fapshi took too long to respond (apikey=abc123)"), { name: "FapshiApiError", uncertain: true })],
+    ["a lost connection", Object.assign(new Error("Could not reach Fapshi"), { name: "FapshiApiError", uncertain: true })],
+    ["an HTTP 502", Object.assign(new Error("Fapshi direct-pay failed (502)"), { name: "FapshiApiError", httpStatus: 502, uncertain: true })],
+    ["an unreadable reply", Object.assign(new Error("Fapshi returned an unreadable response"), { name: "FapshiApiError", httpStatus: 200, uncertain: true })],
+    ["an error we do not recognise", new TypeError("x is not a function")],
+    // Final verification: AMBIGUOUS 4xx answers (not proof that nothing was created) and gateway / empty replies behave exactly like a timeout.
+    ["an HTTP 409 with a message", Object.assign(new Error("Conflict (apikey=abc123)"), { name: "FapshiApiError", httpStatus: 409, uncertain: false })],
+    ["an HTTP 429 with a message", Object.assign(new Error("Too many requests"), { name: "FapshiApiError", httpStatus: 429, uncertain: false })],
+    ["an HTTP 429 with no message (gateway)", Object.assign(new Error("Fapshi direct-pay failed (429)"), { name: "FapshiApiError", httpStatus: 429, uncertain: false })],
+    ["an HTTP 404 with a message", Object.assign(new Error("Not found"), { name: "FapshiApiError", httpStatus: 404, uncertain: false })],
+    ["an HTTP 499", Object.assign(new Error("Client closed request"), { name: "FapshiApiError", httpStatus: 499, uncertain: false })],
+    ["a 403 gateway page (generic text)", Object.assign(new Error("Fapshi direct-pay failed (403)"), { name: "FapshiApiError", httpStatus: 403, uncertain: false })],
+    ["an empty 400 reply (generic text)", Object.assign(new Error("Fapshi direct-pay failed (400)"), { name: "FapshiApiError", httpStatus: 400, uncertain: false })],
+    ["an HTTP 504 gateway timeout", Object.assign(new Error("Fapshi direct-pay failed (504)"), { name: "FapshiApiError", httpStatus: 504, uncertain: true })],
+  ];
+  for (const [label, err] of uncertainCases) {
+    w = makeWorld(); const uo = await newOrder(w); w.provider.directError = err;
+    const r = await initiateProductPayment(w.deps, uo.id, goodPay());
+    check(`D5 shop (${label}): NOT payment_failed: answered pending, no provider text`, r.ok && r.data.status === "pending" && !JSON.stringify(r).includes("apikey"), JSON.stringify(r));
+    check(`D5 shop (${label}): the attempt stays live (initiated, no transaction id, marked UNCERTAIN), never failed`, w.db.payments.length === 1 && w.db.payments[0].status === "initiated" && w.db.payments[0].provider_transaction_id === null && w.db.payments[0].provider_status === "UNCERTAIN" && w.db.payments[0].failure_reason === "provider_uncertain");
+    w.provider.directError = null;
+    check(`D5 shop (${label}): a retry while it could still complete is refused: NO second provider request`, codeOf(await initiateProductPayment(w.deps, uo.id, goodPay())) === "payment_already_pending" && w.provider.attempts === 1 && w.db.payments.length === 1);
+    const st = await checkProductPayment(w.deps, uo.id);
+    check(`D5 shop (${label}): the status is PENDING (not failed), and asking never calls the provider (it has no transaction id to ask about)`, st.ok && st.data.status === "pending" && w.provider.statusCalls === 0, JSON.stringify(st));
+    w.minutes(C.PAYMENT_WINDOW_MINUTES + 1);
+    const st2 = await checkProductPayment(w.deps, uo.id);
+    check(`D5 shop (${label}): once its window passes with nothing confirmed it is shown as EXPIRED, not failed`, st2.ok && st2.data.status === "expired" && st2.data.code === "payment_expired", JSON.stringify(st2));
+    check(`D5 shop (${label}): ...and only then may the customer try again`, codeOf(await initiateProductPayment(w.deps, uo.id, goodPay())) === "OK" && w.provider.attempts === 2);
+  }
+  w = makeWorld(); const co2 = await newOrder(w); w.provider.directError = null; w.provider.failDirect = true;
+  check("D5 shop: a CLEAR refusal (HTTP 4xx) is still an immediate, recorded failure", codeOf(await initiateProductPayment(w.deps, co2.id, goodPay())) === "payment_failed" && w.db.payments[0].status === "failed");
+  w = makeWorld(); const co3 = await newOrder(w); w.provider.directError = uncertainCases[0][1];
+  const first = await initiateProductPayment(w.deps, co3.id, goodPay());
+  const dup = await Promise.all([initiateProductPayment(w.deps, co3.id, goodPay()), initiateProductPayment(w.deps, co3.id, goodPay()), initiateProductPayment(w.deps, co3.id, goodPay())]);
+  check("D5 shop: duplicate clicks after an uncertain start create no second attempt and no second provider request", first.ok && dup.every((r) => codeOf(r) === "payment_already_pending") && w.db.payments.length === 1 && w.provider.attempts === 1);
+  w = makeWorld(); const co4 = await newOrder(w); w.provider.directError = uncertainCases[0][1];
+  await initiateProductPayment(w.deps, co4.id, goodPay()); w.provider.directError = null;
+  check("D5 shop: the order's reservation is kept at least as long as the uncertain attempt can still complete", Date.parse(w.db.orders.get(co4.id).expires_at) >= w.clock.t + (C.PAYMENT_WINDOW_MINUTES - 1) * 60000);
 }
 
 // ================================================================ 3. STATUS + SETTLEMENT
@@ -856,6 +900,12 @@ function clock0(w) { return w.clock.t; }
           eq(c, v) { q.f.push((r) => r[c] === v); return b; },
           in(c, vs) { q.f.push((r) => vs.includes(r[c])); return b; },
           not(c, op, v) { if (op === "is" && v === null) q.f.push((r) => r[c] != null); return b; },
+          // PostgREST or(): only "col.not.is.null" and "col.eq.value" clauses are needed by the store
+          or(str) {
+            const clauses = String(str).split(",").map((cl) => { const p = cl.split("."); return p[1] === "not" && p[2] === "is" && p[3] === "null" ? (r) => r[p[0]] != null : p[1] === "eq" ? (r) => r[p[0]] === p.slice(2).join(".") : () => { throw new Error("unsupported or() clause: " + cl); }; });
+            q.f.push((r) => clauses.some((f) => f(r)));
+            return b;
+          },
           gte(c, v) { q.f.push((r) => r[c] >= v); return b; },
           order(c, o) { q.order = [c, o.ascending]; return b; },
           limit(n) { q.limit = n; return b; },
@@ -874,16 +924,17 @@ function clock0(w) { return w.clock.t; }
     const tables = {
       product_orders: [
         { id: "o-open", status: "awaiting_payment" }, { id: "o-paid", status: "paid" }, { id: "o-review", status: "payment_review" },
-        { id: "o-exp", status: "expired" }, { id: "o-old", status: "expired" }, { id: "o-heal", status: "awaiting_payment" }, { id: "o-notx", status: "awaiting_payment" },
+        { id: "o-exp", status: "expired" }, { id: "o-old", status: "expired" }, { id: "o-heal", status: "awaiting_payment" }, { id: "o-notx", status: "awaiting_payment" }, { id: "o-lost", status: "awaiting_payment" },
       ],
       customer_payments: [
         pay("1", "o-open", "pending", 1), pay("2", "o-paid", "pending", 1), pay("3", "o-review", "expired", 1), pay("4", "o-exp", "expired", 2),
         pay("5", "o-old", "expired", 30), pay("6", "o-heal", "succeeded", 3), pay("7", "o-notx", "initiated", 1, null),
+        { ...pay("8", "o-lost", "pending", 2, null), provider_status: "UNCERTAIN" },
       ],
     };
     const store = createSupabaseStore(mkAdmin(tables));
     const ids = await store.listReconcilableOrderIds({ sinceIso: iso(24), limit: 10 });
-    check("real store query: succeeded-unsettled first, then open, then recently expired; skips paid / review / too old / no transaction id", JSON.stringify(ids) === JSON.stringify(["o-heal", "o-open", "o-exp"]), JSON.stringify(ids));
+    check("real store query: succeeded-unsettled first, then open, then recently expired; includes an UNCERTAIN attempt whose id was never stored (so it can be recovered); skips paid / review / too old / a no-id attempt that is not uncertain", JSON.stringify(ids) === JSON.stringify(["o-heal", "o-open", "o-lost", "o-exp"]), JSON.stringify(ids));
     check("real store query: limit is honoured", (await store.listReconcilableOrderIds({ sinceIso: iso(24), limit: 2 })).length === 2);
     check("real store query: nothing to do -> empty (no orders query needed)", (await createSupabaseStore(mkAdmin({ customer_payments: [], product_orders: [] })).listReconcilableOrderIds({ sinceIso: iso(24), limit: 5 })).length === 0);
     let threw = false; try { await createSupabaseStore({ from: () => ({ select() { return this; }, eq() { return this; }, order() { return this; }, limit() { return this; }, in() { return this; }, not() { return this; }, gte() { return this; }, then(res) { return Promise.resolve({ data: null, error: { code: "XX000", message: "SECRET internal detail" } }).then(res); } }) }).listReconcilableOrderIds({ sinceIso: iso(24), limit: 5 }); } catch (e) { threw = !/SECRET/.test(e.message); }

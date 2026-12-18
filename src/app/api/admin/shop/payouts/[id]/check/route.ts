@@ -8,6 +8,10 @@ import { NextResponse } from "next/server";
 // mid-flight at Fapshi ('processing') against Fapshi's own /payment-status endpoint and finalizes
 // it. Only ever trusts what Fapshi's own API says when asked directly, never a client-supplied
 // status — a payout is never marked paid merely because the send request was accepted.
+// A status check asks Fapshi up to three times (7 s each, with short pauses: about 22 s at worst) and then records the payout result in the database. An explicit limit stops the host's default from cutting it short.
+// Nothing about the request itself changes.
+export const maxDuration = 30;
+
 export async function POST(request: Request, { params }: { params: { id: string } }) {
   const admin = await assertAdmin();
   if (!admin) return NextResponse.json({ error: "Forbidden" }, { status: 403 });

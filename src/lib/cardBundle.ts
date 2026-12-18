@@ -54,10 +54,11 @@ export async function applyCardBundleGrant(userId: string, planName: string, dur
   if (isFree) {
     const expires = new Date();
     expires.setDate(expires.getDate() + durationDays);
-    await admin
+    const { error: grantError } = await admin
       .from("users")
       .update({ plan_id: targetPlan.id, payment_provider: "fapshi", plan_expires_at: expires.toISOString() })
       .eq("id", userId);
+    if (grantError) return { applied: false, reason: "write_failed" };
 
     // Bookings default ON the same way a brand-new eligible signup already gets it (see
     // api/admin/requests/[id]/approve/route.ts) — this is the exact same "was ineligible (Free),
@@ -81,7 +82,8 @@ export async function applyCardBundleGrant(userId: string, planName: string, dur
   // plan_id and payment_provider deliberately untouched — this only ever
   // extends time on whatever plan they're already on, never changes which
   // plan that is (that would be a downgrade if they're above Basic).
-  await admin.from("users").update({ plan_expires_at: base.toISOString() }).eq("id", userId);
+  const { error: extendError } = await admin.from("users").update({ plan_expires_at: base.toISOString() }).eq("id", userId);
+  if (extendError) return { applied: false, reason: "write_failed" };
   return { applied: true, outcome: "extended_existing_plan" };
 }
 

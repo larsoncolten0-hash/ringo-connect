@@ -2,6 +2,7 @@
 // Server only. Responses carry stable error CODES, never database/provider text.
 
 import { randomUUID } from "crypto";
+import { recordAttemptFromLog } from "@/lib/paymentAttempts";
 import { createAdminClient } from "@/lib/supabase/server";
 import { createFapshiProvider } from "./fapshiProvider";
 import { createSupabaseRateLimiter } from "./commerceRateLimiter";
@@ -24,7 +25,10 @@ export function buildCheckoutDeps(): CheckoutDeps {
     limiter: createSupabaseRateLimiter(admin),
     now: () => new Date(),
     newId: () => randomUUID(),
-    log: (event, data) => console.warn(`[product-checkout] ${event}`, data ?? {}),
+    log: (event, data) => {
+      console.warn(`[product-checkout] ${event}`, data ?? {});
+      recordAttemptFromLog(event, data);
+    },
     // Increment 5B: the customer's receipt email and My Ringo notification. Increment (Shop
     // Phase): the seller's "New order" bell + push, using the same reused infrastructure the
     // music/booking "New order" alerts already use. settleProductPayment already calls this at

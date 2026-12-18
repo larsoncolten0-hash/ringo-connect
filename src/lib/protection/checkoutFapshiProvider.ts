@@ -5,6 +5,7 @@
 // Protection's checkout lane never imports anything from productCheckout. Server only.
 
 import { fapshiDirectPay, fapshiGetStatus } from "@/lib/fapshi";
+import { fapshiAttemptLookup } from "@/lib/fapshiRecovery";
 import type { ProtectionPaymentProvider } from "./checkoutTypes";
 
 export function createProtectionFapshiProvider(): ProtectionPaymentProvider {
@@ -21,5 +22,6 @@ export function createProtectionFapshiProvider(): ProtectionPaymentProvider {
         reason: tx.reason ?? null,
       };
     },
+    findAttempt: ({ userId, externalId, amount }) => fapshiAttemptLookup({ userId, amount, isAttemptExternalId: (id) => id === externalId }),
   };
 }

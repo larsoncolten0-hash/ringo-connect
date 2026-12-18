@@ -368,6 +368,7 @@ export async function buildFinancialOverview(admin: any, period: FinancialPeriod
   }
 
   const subs: FinancialOverview["subscriptions"] = { available: txF.status.ok && signupPaidF.status.ok, subscription: emptyCA(), cardBundle: emptyCA(), manual: emptyCA(), manualFreePlanCount: 0, matchedToSignupCount: 0, unclassifiedCount: 0, untiedToUserCount: 0 };
+  const isAttemptPlaceholder = (id: unknown) => typeof id === "string" && id.startsWith("attempt-");
   const txFailures: FailureLine = { source: "subscriptions", available: txF.status.ok, failed: 0, expired: 0, cancelled: 0, paymentReview: 0, pastExpiry: 0, inProgress: 0 };
   if (txF.status.ok) {
     for (const t of txF.rows) {
@@ -388,8 +389,13 @@ export async function buildFinancialOverview(admin: any, period: FinancialPeriod
           else bump(subs.subscription, t.currency, t.amount);
         } else subs.unclassifiedCount += 1;
       } else if (t.status === "failed") {
-        if (inPeriod(when, period)) txFailures.failed += 1;
-      } else if (t.status === "pending") txFailures.inProgress += 1;
+        // A "failed" row that never held a provider transaction id (an attempt Fapshi refused at the start, or the loser of two simultaneous requests) is not a payment failure: nothing was charged.
+        if (inPeriod(when, period) && !isAttemptPlaceholder(t.provider_transaction_id)) txFailures.failed += 1;
+      } else if (t.status === "pending") {
+        // A pending row still holding the placeholder never received its transaction id: it may have been paid, so it is awaiting verification, not simply in progress.
+        if (isAttemptPlaceholder(t.provider_transaction_id)) txFailures.paymentReview += 1;
+        else txFailures.inProgress += 1;
+      }
     }
   }
 
@@ -398,6 +404,11 @@ export async function buildFinancialOverview(admin: any, period: FinancialPeriod
     const line: FailureLine = { source, available: f.status.ok, failed: 0, expired: 0, cancelled: 0, paymentReview: 0, pastExpiry: 0, inProgress: 0 };
     for (const r of f.rows) {
       if (!profileOk(r[profileKey])) continue;
+      // An attempt whose provider answer never arrived (UNCERTAIN) may still have been paid: it is "awaiting verification", never a failure, never merely "in progress".
+      if (r.provider_status === "UNCERTAIN" && r.status !== "succeeded") {
+        line.paymentReview += 1;
+        continue;
+      }
       if (r.status === "failed" || r.status === "expired" || r.status === "cancelled") {
         if (inPeriod(r.created_at, period)) line[r.status as "failed" | "expired" | "cancelled"] += 1;
       } else if (r.status === "payment_review") line.paymentReview += 1;

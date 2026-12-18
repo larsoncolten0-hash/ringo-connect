@@ -10,6 +10,15 @@ import { checkPaymentEligibility } from "./eligibility";
 import { fail, ok, type Result } from "./errors";
 import type { CheckoutDeps, PaymentRow } from "./types";
 import { isUuid, parsePayInput } from "./validation";
+// The same rule as src/lib/paymentErrors.ts isClearProviderRefusal(), kept LOCAL because this module imports nothing from outside it (paymentReliability.test.mjs asserts the copies agree).
+// Only a CLEAR refusal is a failure: not flagged uncertain, a status that proves rejection before any payment existed (400 / 401 / 403 / 422), and a message of the provider's own
+// (not the client's generic "... failed (NNN)" fallback, which means an empty / non-JSON / gateway reply). Everything else is uncertain.
+const isClearProviderRefusal = (err: unknown): boolean => {
+  const e = err as { httpStatus?: unknown; uncertain?: unknown; message?: unknown } | null | undefined;
+  if (!e || typeof e !== "object" || e.uncertain === true) return false;
+  if (typeof e.httpStatus !== "number" || ![400, 401, 403, 422].includes(e.httpStatus)) return false;
+  return typeof e.message === "string" && e.message.trim() !== "" && !/^Fapshi\b[^\n]*\bfailed \(\d{3}\)$/.test(e.message.trim());
+};
 
 export interface PayStartView {
   status: "pending";
@@ -110,7 +119,7 @@ export async function initiateProductPayment(
   const inserted = await deps.store.insertPayment(row);
   if (!inserted.ok) return fail("payment_already_pending"); // lost the one-live-attempt race
 
-  let transId: string;
+  let transId: string | null = null;
   try {
     const res = await deps.provider.directPay({
       amount: Number(order.total),
@@ -120,16 +129,24 @@ export async function initiateProductPayment(
       externalId: row.external_id,
       message: profile?.username ? `Ringo Connect — ${profile.username}` : "Ringo Connect",
     });
-    if (!res?.transId) throw new Error("no transaction id returned");
+    if (!res?.transId) throw Object.assign(new Error("no transaction id returned"), { uncertain: true });
     transId = res.transId;
   } catch (err) {
+    const refused = isClearProviderRefusal(err);
     // Provider text stays in the server log only.
-    deps.log("product_provider_direct_pay_failed", { orderId: order.id, paymentId, error: String((err as Error)?.message || err).slice(0, 160) });
-    await deps.store.updatePayment(paymentId, { status: "failed", failure_reason: "provider_error" }, ["initiated"]);
-    return fail("payment_failed");
+    deps.log("product_provider_direct_pay_failed", { orderId: order.id, paymentId, uncertain: !refused, error: String((err as Error)?.message || err).slice(0, 160) });
+    if (refused) {
+      await deps.store.updatePayment(paymentId, { status: "failed", failure_reason: "provider_error" }, ["initiated"]);
+      return fail("payment_failed");
+    }
+    // The provider call did not give a clear answer (a timeout, a lost connection, a 5xx, an unreadable reply, an error we do not recognise): the request MAY have been
+    // executed and a prompt may be on the payer's phone. This is NOT a failed payment. The attempt stays live (its window already blocks a second attempt, so no second
+    // prompt can go out) and it expires on its own if nothing is ever confirmed. Only a CLEAR refusal (the provider answered with a 4xx) is a failure.
+    // Recovering a payment that was accepted but whose transaction id we never received needs the provider's own lookup: see docs/payment-reliability-plan.md (shop).
+    await deps.store.updatePayment(paymentId, { provider_status: "UNCERTAIN", failure_reason: "provider_uncertain" }, ["initiated"]);
   }
 
-  await deps.store.updatePayment(paymentId, { status: "pending", provider_transaction_id: transId, provider_status: "CREATED" }, ["initiated"]);
+  if (transId) await deps.store.updatePayment(paymentId, { status: "pending", provider_transaction_id: transId, provider_status: "CREATED" }, ["initiated"]);
 
   // Keep the reservation at least as long as the attempt can still succeed (allowed while awaiting_payment).
   let orderExpiry = order.expires_at;

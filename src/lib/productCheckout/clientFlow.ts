@@ -18,7 +18,8 @@ import { isUuid, normalizePayerPhone, parseCreateOrderInput, parsePayInput } fro
 
 // ---------------------------------------------------------------- API boundary
 
-export type ClientErrorCode = CheckoutErrorCode | "network_error";
+// "payment_not_started" is a client-side code: the backend CONFIRMED (status check) that no payment attempt exists, so nothing was sent or charged.
+export type ClientErrorCode = CheckoutErrorCode | "network_error" | "payment_not_started";
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; code: ClientErrorCode };
 
 export interface CreateOrderBody {
@@ -180,7 +181,7 @@ export const secondsLeft = (expiresAt: string | null, now: Date): number =>
 
 /** Anything the translations don't know becomes the generic message. */
 export const friendlyCode = (code: string | null | undefined): ClientErrorCode | "generic" =>
-  code === "network_error" || isCheckoutErrorCode(code) ? (code as ClientErrorCode) : "generic";
+  code === "network_error" || code === "payment_not_started" || isCheckoutErrorCode(code) ? (code as ClientErrorCode) : "generic";
 
 // ---------------------------------------------------------------- controller
 
@@ -301,6 +302,15 @@ export class CheckoutController {
         // Probably already paid (e.g. the response of an earlier attempt was lost): ask the backend.
         this.set({ phase: "resuming", error: null });
         await this.refresh(order.id);
+        return;
+      case "network_error":
+      case "internal_error":
+        // The answer never arrived or was an error page: the request may still have reached the server and even started a payment. Never show a
+        // failure from that. Ask the backend what actually exists: a live attempt is followed (never repeated), a paid order is shown as paid, and only
+        // a CONFIRMED absence of any attempt is reported as "not started".
+        this.set({ phase: "resuming", error: null, pollFailures: 0 });
+        await this.refresh(order.id);
+        if (this.state.phase === "form" && this.state.error === null) this.set({ error: "payment_not_started" });
         return;
       case "payment_failed":
       case "too_many_payment_attempts":

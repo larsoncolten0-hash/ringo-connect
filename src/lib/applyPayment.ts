@@ -56,19 +56,25 @@ export async function applySuccessfulPayment({
 
   const bundle = parseBundlePlanName(tx.plan_name);
   if (bundle) {
-    const result = await applyCardBundleGrant(tx.user_id, bundle.grantPlanName, bundle.durationDays);
-    // Claim the payment atomically — the poll and the webhook (and repeated
-    // polls) can overlap, each having read the transaction as still pending.
-    // Only the call whose UPDATE changes the row notifies, so one payment is
-    // one set of notifications, not one per overlapping caller.
-    const { data: claimed } = await admin
+    // Claim the payment atomically FIRST — the poll, the webhook, the sweep (and repeated polls) can overlap, each having read the transaction as still pending.
+    // Only the call whose UPDATE changes the row goes on to extend the plan and notify, so a bundle's time is added exactly once per payment, not once per overlapping caller.
+    // (The extension of an existing plan ADDS days, so unlike a plain plan grant it must never run twice.)
+    const { data: claimed, error: claimError } = await admin
       .from("payment_transactions")
       .update({ status: "success", updated_at: new Date().toISOString() })
       .eq("id", tx.id)
       .neq("status", "success")
       .select("id");
-    if (!claimed?.length) return { applied: false };
-    await notifyCardBundlePurchased({ userId: tx.user_id, durationDays: bundle.durationDays, outcome: result.applied ? result.outcome : null, amount: tx.amount, currency: tx.currency });
+    if (claimError || !claimed?.length) return { applied: false };
+    const result = await applyCardBundleGrant(tx.user_id, bundle.grantPlanName, bundle.durationDays).catch((): { applied: false; reason: string } => ({ applied: false, reason: "grant_error" }));
+    if (!result.applied) {
+      // The payment is real but the plan could not be granted (a write failed, or the user / plan was not found): hand the claim back so the next check retries the grant.
+      // Only this caller holds the claim, so no other caller can have extended anything meanwhile.
+      console.error(`payment ${tx.id}: bundle confirmed by the provider but the plan could not be granted (${result.reason}); will be retried`);
+      await admin.from("payment_transactions").update({ status: "pending", updated_at: new Date().toISOString() }).eq("id", tx.id).eq("status", "success");
+      return { applied: false };
+    }
+    await notifyCardBundlePurchased({ userId: tx.user_id, durationDays: bundle.durationDays, outcome: result.outcome, amount: tx.amount, currency: tx.currency });
     await notifyAffiliateCommissionIfAny(admin, tx.id);
     return { applied: true };
   }
@@ -103,7 +109,13 @@ export async function applySuccessfulPayment({
     updates.plan_expires_at = null;
   }
 
-  await admin.from("users").update(updates).eq("id", tx.user_id);
+  const { error: grantError } = await admin.from("users").update(updates).eq("id", tx.user_id);
+  // Fapshi confirmed the payment but the plan could NOT be granted: do not mark the transaction successful (that would hide the problem and nothing would ever retry it).
+  // It stays pending, so the next check (the customer's poll, the webhook, an admin) repeats this whole step, which is idempotent.
+  if (grantError) {
+    console.error(`payment ${tx.id}: confirmed by the provider but the plan could not be granted (${grantError.code ?? "error"}); will be retried`);
+    return { applied: false };
+  }
   // Same atomic claim as the bundle path above: only the caller that flips
   // the transaction to success sends the notifications.
   const { data: claimedTx } = await admin

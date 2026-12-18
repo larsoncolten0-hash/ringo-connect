@@ -125,8 +125,9 @@ await test("delivery: the real loadOrder sends the song exactly once however man
   assert.equal(order.tracks.length, 1, "one attachment / one track in the email"); assert.equal(order.tracks[0].id, "tr1");
 });
 await test("source facts the proof relies on: pay amount = stored total, one Fapshi reference per order, access check tolerates repeated rows", () => {
-  const pay = fs.readFileSync(path.join(SRC, "app/api/music/orders/[id]/pay/route.ts"), "utf8");
-  assert.match(pay, /amount: Math\.round\(Number\(order\.total\)\)/); assert.match(pay, /externalId: `music-order-\$\{params\.id\}`/);
+  // The pay route is a thin wrapper now; the amount and the per-attempt externalId are set in src/lib/music/pay/start.ts.
+  const pay = fs.readFileSync(path.join(SRC, "lib/music/pay/start.ts"), "utf8");
+  assert.match(pay, /const amount = Math\.round\(Number\(order\.total\)\)/); assert.match(pay, /externalId = musicOrderAttemptExternalId\(orderId, /);
   assert.match(fs.readFileSync(path.join(SRC, "app/api/music/tracks/[id]/audio/route.ts"), "utf8"), /\(items \|\| \[\]\)\.some\(/);
   assert.match(fs.readFileSync(path.join(SRC, "lib/musicOrderPayment.ts"), "utf8"), /unique|ignored on the unique\(order_id\)|music_sale_earnings/);
 });
