@@ -2,13 +2,16 @@ import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { getMusicPayoutSettings } from "@/lib/musicPayoutSettings";
 import { sendPushAndBellToUser } from "@/lib/push/withBell";
 import { formatPrice } from "@/lib/currency";
+import { nextPayoutTuesday, releasableBalance } from "@/lib/payouts/tuesday";
 
 // Mirrors src/lib/affiliate.ts's payout-resolution + overview functions
 // closely — same shape, same reasoning, just a different source of money
 // owed to a creator. See the migration's header for why earnings only ever
 // come from Fapshi-collected mobile money sales, never cash/card ones.
 
-export type CurrencyTotals = { pending: number; available: number; requested: number; paid: number };
+// `accumulating` is the part of `pending` that has already matured (a Tuesday release has passed) but is below the admin-configured minimum payout, so it carries forward to the
+// next Tuesday. It is already counted inside `pending` and is never added to `available`.
+export type CurrencyTotals = { pending: number; available: number; requested: number; paid: number; accumulating: number };
 
 export type MusicEarning = {
   id: string;
@@ -38,10 +41,12 @@ export type MyMusicEarningsOverview = {
   totalsByCurrency: Record<string, CurrencyTotals>;
   earnings: MusicEarning[];
   payouts: MusicPayout[];
+  /** The next weekly release: Tuesday 00:00 Africa/Douala (ISO). Earnings made until then become withdrawable at that instant. */
+  nextReleaseAt: string;
 };
 
 function emptyTotals(): CurrencyTotals {
-  return { pending: 0, available: 0, requested: 0, paid: 0 };
+  return { pending: 0, available: 0, requested: 0, paid: 0, accumulating: 0 };
 }
 
 export async function getMyMusicEarningsOverview(): Promise<MyMusicEarningsOverview | null> {
@@ -94,6 +99,15 @@ export async function getMyMusicEarningsOverview(): Promise<MyMusicEarningsOverv
     };
   });
 
+  // What has matured is only Available once it reaches the admin-configured minimum (the same one request_music_payout() enforces); below it, it stays Pending / Accumulating and
+  // carries forward to the next Tuesday. Only XAF has a configured minimum: request_music_payout() applies none to another currency (USD), so USD is left exactly as it was.
+  for (const [currency, totals] of Object.entries(totalsByCurrency)) {
+    const { available, accumulating } = releasableBalance(totals.available, currency === "XAF" ? settings.musicMinPayoutXaf : null);
+    totals.available = available;
+    totals.accumulating = accumulating;
+    totals.pending += accumulating;
+  }
+
   const payouts: MusicPayout[] = (payoutRows || []).map((row: any) => ({
     id: row.id,
     amount: Number(row.amount),
@@ -115,6 +129,7 @@ export async function getMyMusicEarningsOverview(): Promise<MyMusicEarningsOverv
     totalsByCurrency,
     earnings,
     payouts,
+    nextReleaseAt: nextPayoutTuesday(now).toISOString(),
   };
 }
 

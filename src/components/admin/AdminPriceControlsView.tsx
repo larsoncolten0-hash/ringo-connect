@@ -281,7 +281,7 @@ export default function AdminPriceControlsView({
             suffix: "%",
           },
           {
-            label: "Hold period before payable",
+            label: "Hold period before payable — LEGACY / INACTIVE (Music earnings are released every Tuesday 00:00 Africa/Douala; this adds no waiting days)",
             value: music.musicPayoutHoldDays,
             onChange: (v) => setMusic((s) => ({ ...s, musicPayoutHoldDays: v ?? 0 })),
             suffix: "days",
@@ -301,7 +301,7 @@ export default function AdminPriceControlsView({
         subtitle="Payout hold period and minimum for Shop product order earnings. The commission rate itself is set on the Commerce / Shop section of Admin Settings, not here."
         fields={[
           {
-            label: "Hold period before payable",
+            label: "Hold period before payable — LEGACY / INACTIVE (Shop and Protection earnings are released every Tuesday 00:00 Africa/Douala; this adds no waiting days)",
             value: shop.commercePayoutHoldDays,
             onChange: (v) => setShop((s) => ({ ...s, commercePayoutHoldDays: v ?? 0 })),
             suffix: "days",

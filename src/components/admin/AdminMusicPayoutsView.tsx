@@ -144,7 +144,7 @@ export default function AdminMusicPayoutsView({
       {/* Settings now live centrally — see Price Controls. */}
       <div className="rounded-card border border-ringo-border/70 bg-ringo-surface p-4 flex items-center justify-between gap-3 flex-wrap">
         <p className="text-sm text-ringo-muted">
-          {Math.round(initialSettings.musicCommissionRate * 10000) / 100}% platform fee · {initialSettings.musicPayoutHoldDays}-day hold ·{" "}
+          {Math.round(initialSettings.musicCommissionRate * 10000) / 100}% platform fee · weekly Tuesday release (hold days legacy/inactive) ·{" "}
           {formatPrice(initialSettings.musicMinPayoutXaf, "XAF")} minimum
         </p>
         <Link

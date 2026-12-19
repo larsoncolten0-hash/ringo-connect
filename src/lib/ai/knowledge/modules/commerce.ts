@@ -13,16 +13,16 @@ import type { KnowledgeModule } from "../types";
 async function renderLiveCommerceSettings(): Promise<string> {
   const { data, error } = await createAdminClient()
     .from("platform_settings")
-    .select("commerce_enabled, commerce_commission_rate, commerce_payout_hold_days, commerce_min_payout_xaf")
+    .select("commerce_enabled, commerce_commission_rate, commerce_min_payout_xaf")
     .limit(1)
     .single();
   if (error || !data) return "Live commerce settings could not be loaded right now.";
 
   const enabled = data.commerce_enabled === true;
   const rate = data.commerce_commission_rate != null ? `${Math.round(Number(data.commerce_commission_rate) * 10000) / 100}%` : "not set";
-  const hold = data.commerce_payout_hold_days ?? 3;
   const min = data.commerce_min_payout_xaf ?? 5000;
-  return `Platform commerce switch: ${enabled ? "ON" : "OFF"}. Ringo's commission rate: ${rate}. Payout hold period: ${hold} day(s). Minimum payout: ${min} XAF.${
+  // commerce_payout_hold_days is LEGACY / INACTIVE for Shop and Protection: earnings are released every Tuesday 00:00 Africa/Douala (2027-01-23_tuesday_payout_release.sql), not after a hold.
+  return `Platform commerce switch: ${enabled ? "ON" : "OFF"}. Ringo's commission rate: ${rate}. Payout release: earnings are released to the seller's Available Balance every Tuesday at 00:00 (Africa/Douala), with no extra hold period. Minimum payout: ${min} XAF.${
     enabled && data.commerce_commission_rate == null ? " NOTE: enabled but no commission rate is set, so checkout still can't activate for any seller." : ""
   }`;
 }
@@ -42,7 +42,7 @@ For a product's Buy Now button to actually use Ringo's own checkout, ALL of thes
 
 Customer side: paying creates a persistent receipt at /shop/orders/[id] showing items, totals, payment status and the seller, and (if an email was given) a receipt email. A signed-in My Ringo customer also gets an in-app + push notification and sees the purchase in their My Ringo activity.
 
-Seller side: a new paid order sends the seller a bell + push notification ("New order") and appears in Dashboard → Shop, where they mark it fulfilled once handled. Each paid order creates one earnings record (gross, Ringo's commission, and the seller's net) in Dashboard → Shop → Earnings — these records never change afterwards. Once net earnings clear the hold period and reach the minimum payout, the seller can request a payout from that same page; this locks the exact eligible earnings into one payout request and notifies Ringo's admin team. Ringo's admin reviews the request, sends it (Mobile Money via Fapshi, using the payout method/number the seller already has on file for Ringo earnings generally — the same one used for Music/Affiliate payouts) or declines it, and the seller gets a notification once it's actually paid.
+Seller side: a new paid order sends the seller a bell + push notification ("New order") and appears in Dashboard → Shop, where they mark it fulfilled once handled. Each paid order creates one earnings record (gross, Ringo's commission, and the seller's net) in Dashboard → Shop → Earnings — these records never change afterwards. Net earnings are released to the seller's Available Balance every Tuesday at 00:00 (Africa/Douala), for sales made since the previous Tuesday; below the minimum payout they stay Pending / Accumulating and carry forward. Tuesday never pays anyone automatically: once the Available Balance reaches the minimum payout, the seller can request a payout from that same page; this locks the exact eligible earnings into one payout request and notifies Ringo's admin team. Ringo's admin reviews the request, sends it (Mobile Money via Fapshi, using the payout method/number the seller already has on file for Ringo earnings generally — the same one used for Music/Affiliate payouts) or declines it, and the seller gets a notification once it's actually paid.
 `.trim(),
   actions: [
     "Customer: pay for a Shop product with Mobile Money at checkout",

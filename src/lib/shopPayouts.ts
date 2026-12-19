@@ -2,13 +2,17 @@ import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { getShopPayoutSettings } from "@/lib/shopPayoutSettings";
 import { sendPushAndBellToUser } from "@/lib/push/withBell";
 import { formatPrice } from "@/lib/currency";
+import { nextPayoutTuesday, releasableBalance } from "@/lib/payouts/tuesday";
 
 // Mirrors src/lib/musicEarnings.ts closely — same shape, same reasoning, just against
 // commerce_sale_earnings/commerce_payouts (Increment 5A's Shop ledger) instead of
 // music_sale_earnings/music_payouts. Shop is XAF-only (see the migration's own note), so unlike
-// music there is no USD branch anywhere here.
+// music there is no USD branch anywhere here. Ringo Protection releases write into this same
+// ledger, so they are covered by everything here.
 
-export type ShopPayoutCurrencyTotals = { pending: number; available: number; requested: number; paid: number };
+// `accumulating` is the part of `pending` that has already matured (a Tuesday release has passed) but is below the admin-configured minimum payout, so it carries forward to the
+// next Tuesday. It is already counted inside `pending` and is never added to `available`.
+export type ShopPayoutCurrencyTotals = { pending: number; available: number; requested: number; paid: number; accumulating: number };
 
 export type ShopSaleEarning = {
   id: string;
@@ -38,10 +42,12 @@ export type MyShopPayoutOverview = {
   totals: ShopPayoutCurrencyTotals;
   earnings: ShopSaleEarning[];
   payouts: ShopPayout[];
+  /** The next weekly release: Tuesday 00:00 Africa/Douala (ISO). Earnings made until then become withdrawable at that instant. */
+  nextReleaseAt: string;
 };
 
 function emptyTotals(): ShopPayoutCurrencyTotals {
-  return { pending: 0, available: 0, requested: 0, paid: 0 };
+  return { pending: 0, available: 0, requested: 0, paid: 0, accumulating: 0 };
 }
 
 export async function getMyShopPayoutOverview(): Promise<MyShopPayoutOverview | null> {
@@ -92,6 +98,13 @@ export async function getMyShopPayoutOverview(): Promise<MyShopPayoutOverview | 
     };
   });
 
+  // What has matured is only Available once it reaches the admin-configured Shop minimum (the same one request_commerce_payout() enforces); below it, it stays
+  // Pending / Accumulating and carries forward to the next Tuesday.
+  const released = releasableBalance(totals.available, settings.commerceMinPayoutXaf);
+  totals.available = released.available;
+  totals.accumulating = released.accumulating;
+  totals.pending += released.accumulating;
+
   const payouts: ShopPayout[] = (payoutRows || []).map((row: any) => ({
     id: row.id,
     amount: Number(row.amount),
@@ -109,6 +122,7 @@ export async function getMyShopPayoutOverview(): Promise<MyShopPayoutOverview | 
     totals,
     earnings,
     payouts,
+    nextReleaseAt: nextPayoutTuesday(now).toISOString(),
   };
 }
 

@@ -20,7 +20,7 @@ Music store checkout (fans buy on the page):
 - Online payment is Mobile Money (Fapshi) only, which works only when the store currency (Editor → Catalog) is XAF. With any other currency, checkout is refused.
 - Tickets for events and merch can be bought in the same store.
 
-Dashboard → Music (/dashboard/music): orders, sales, customers, and earnings. Earnings from paid sales become available after a hold period, minus Ringo's commission; the owner then requests a payout from Earnings, and the Ringo team processes it.
+Dashboard → Music (/dashboard/music): orders, sales, customers, and earnings. Earnings from paid sales, minus Ringo's commission, are released to the Available Balance every Tuesday at 00:00 (Africa/Douala) for sales made since the previous Tuesday, and only count as Available once the total reaches the minimum payout (below it they stay Pending / Accumulating and carry forward); the owner then requests a payout from Earnings themselves (Tuesday never pays automatically), and the Ringo team processes it.
 
 Promotion advice (suggestions): announce releases to your Community (email/push) the day they drop, pin the new song, share the page QR/link on socials and WhatsApp status, price singles affordably in XAF, and create an event with tickets for shows.
 `.trim(),

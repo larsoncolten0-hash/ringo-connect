@@ -142,7 +142,7 @@ export default function AdminShopPayoutsView({
       {/* Settings live centrally — see Price Controls. */}
       <div className="rounded-card border border-ringo-border/70 bg-ringo-surface p-4 flex items-center justify-between gap-3 flex-wrap">
         <p className="text-sm text-ringo-muted">
-          {initialSettings.commercePayoutHoldDays}-day hold · {formatPrice(initialSettings.commerceMinPayoutXaf, "XAF")} minimum
+          weekly Tuesday release (hold days legacy/inactive) · {formatPrice(initialSettings.commerceMinPayoutXaf, "XAF")} minimum
         </p>
         <Link href="/admin/price-controls" className="inline-flex items-center gap-1.5 text-xs font-medium text-ringo-indigo hover:underline">
           <SlidersHorizontal size={13} />

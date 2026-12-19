@@ -8,6 +8,7 @@ import { formatPrice } from "@/lib/currency";
 import StatCard from "@/components/analytics/StatCard";
 import EmptyState from "@/components/editor/EmptyState";
 import type { MyMusicEarningsOverview } from "@/lib/musicEarnings";
+import { formatReleaseDate } from "@/lib/payouts/tuesday";
 
 const PAYOUT_STATUS_COLOR: Record<string, string> = {
   requested: "bg-amber-500/10 text-amber-600",
@@ -27,7 +28,7 @@ export default function MusicEarningsView({ overview: initial }: { overview: MyM
   const [requesting, setRequesting] = useState(false);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  const totals = overview.totalsByCurrency["XAF"] ?? { pending: 0, available: 0, requested: 0, paid: 0 };
+  const totals = overview.totalsByCurrency["XAF"] ?? { pending: 0, available: 0, requested: 0, paid: 0, accumulating: 0 };
   const hasPayoutMethod = !!overview.payoutMethod;
   const canRequest = hasPayoutMethod && totals.available >= overview.settings.minPayoutXaf && totals.available > 0;
 
@@ -55,18 +56,21 @@ export default function MusicEarningsView({ overview: initial }: { overview: MyM
     <div className="flex flex-col gap-6 max-w-3xl">
       <div>
         <h1 className="font-display text-2xl font-medium text-ringo-text tracking-[-0.01em] mb-1">{t.music.earningsTitle}</h1>
-        <p className="text-sm text-ringo-muted max-w-lg">{t.music.earningsSubtitle(pct, overview.settings.holdDays)}</p>
+        <p className="text-sm text-ringo-muted max-w-lg">{t.music.earningsSubtitleTuesday(pct)}</p>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <StatCard label={t.music.earningsStatAvailable} value={formatPrice(totals.available, "XAF", locale)} icon={Banknote} accent="teal" />
-        <StatCard label={t.music.earningsStatPending} value={formatPrice(totals.pending, "XAF", locale)} icon={Banknote} accent="indigo" />
+        <StatCard label={t.music.earningsStatPendingAccumulating} value={formatPrice(totals.pending, "XAF", locale)} icon={Banknote} accent="indigo" />
         <StatCard label={t.music.earningsStatRequested} value={formatPrice(totals.requested, "XAF", locale)} icon={Banknote} accent="slate" />
         <StatCard label={t.music.earningsStatPaid} value={formatPrice(totals.paid, "XAF", locale)} icon={Banknote} accent="teal" />
       </div>
 
       <div className="rounded-card border border-ringo-border/70 bg-ringo-surface p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col gap-3">
+        <p className="text-xs text-ringo-muted">{t.music.earningsTuesdayExplainer}</p>
+        <p className="text-xs font-medium text-ringo-text" suppressHydrationWarning>{t.music.earningsNextRelease(formatReleaseDate(overview.nextReleaseAt, locale))}</p>
         <p className="text-xs text-ringo-muted">{t.music.earningsMinPayoutNote(formatPrice(overview.settings.minPayoutXaf, "XAF", locale))}</p>
+        {totals.accumulating > 0 && <p className="text-xs text-ringo-muted">{t.music.earningsAccumulatingNote(formatPrice(overview.settings.minPayoutXaf, "XAF", locale))}</p>}
 
         {message && <p className={`text-xs ${message.type === "success" ? "text-ringo-teal" : "text-red-500"}`}>{message.text}</p>}
 

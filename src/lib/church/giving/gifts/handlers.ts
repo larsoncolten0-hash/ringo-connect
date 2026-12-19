@@ -4,6 +4,8 @@ import type { Result } from "../../handlers";
 import { GIVING_AVAILABLE } from "../../features/handlers";
 import { isUuid } from "../../validation";
 import { buildGivingReport, doualaDayBounds, type LedgerEarning, type LedgerGift } from "./reports";
+import { readChurchPayoutMinimum } from "./payoutMinimum";
+import { nextPayoutTuesday, releasableBalance } from "../../../payouts/tuesday";
 
 // Church giving, the money part: what the CHURCH DASHBOARD reads. Everything behind /api/church/gifts, /api/church/giving-payouts and /api/church/gift-refunds.
 //
@@ -63,20 +65,24 @@ export async function listGifts(a: ChurchActor, params: URLSearchParams): Promis
 /** GET /api/church/giving-payouts: the owner's balance and payout requests. Owner only. */
 export async function payoutSummary(a: ChurchActor): Promise<Result> {
   if (a.kind !== "owner") return fail(403, "forbidden");
-  const [earn, payouts] = await Promise.all([
+  const [earn, payouts, minimum] = await Promise.all([
     a.supabase.from("church_gift_earnings_ledger").select("net_amount, status, available_at").limit(5000),
     a.supabase.from("church_payouts").select("id, amount, currency, status, requested_at, processed_at, admin_note").order("requested_at", { ascending: false }).limit(50),
+    readChurchPayoutMinimum(),
   ]);
   if (earn.error || payouts.error) return fail(500, "server_error");
   const now = Date.now();
-  let available = 0, held = 0, requested = 0, paid = 0;
+  let matured = 0, held = 0, requested = 0, paid = 0;
   for (const e of (earn.data || []) as Array<{ net_amount: number | string; status: string; available_at: string | null }>) {
     const n = Number(e.net_amount) || 0;
-    if (e.status === "recorded") (e.available_at && new Date(e.available_at).getTime() <= now ? (available += n) : (held += n));
+    if (e.status === "recorded") (e.available_at && new Date(e.available_at).getTime() <= now ? (matured += n) : (held += n));
     else if (e.status === "requested") requested += n;
     else if (e.status === "paid") paid += n;
   }
-  return ok({ balance: { available, held, requested, paid }, payouts: payouts.data || [] });
+  // What has matured (the set request_church_payout() sums) is Available only once it reaches the admin-configured minimum; below it, it stays Pending / Accumulating and carries
+  // forward to the next Tuesday. `held` is everything not yet withdrawable (waiting for its Tuesday, plus the accumulating part).
+  const { available, accumulating } = releasableBalance(matured, minimum);
+  return ok({ balance: { available, held: held + accumulating, requested, paid, accumulating, minimum }, next_release_at: nextPayoutTuesday(now).toISOString(), payouts: payouts.data || [] });
 }
 
 /** POST /api/church/giving-payouts: the OWNER asks for the available balance to be paid out. The database does the locking, the hold, the minimum and the owner check. */

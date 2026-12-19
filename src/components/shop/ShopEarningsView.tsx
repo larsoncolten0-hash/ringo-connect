@@ -10,6 +10,7 @@ import EmptyState from "@/components/editor/EmptyState";
 import { formatWhen } from "@/components/shop/ShopOrdersView";
 import type { SellerEarningsPage } from "@/lib/productCheckout/sellerOrders";
 import type { MyShopPayoutOverview } from "@/lib/shopPayouts";
+import { formatReleaseDate } from "@/lib/payouts/tuesday";
 
 const earningsHref = (page: number) => (page > 1 ? `/dashboard/shop/earnings?page=${page}` : "/dashboard/shop/earnings");
 
@@ -53,13 +54,16 @@ function PayoutCard({ overview: initial }: { overview: MyShopPayoutOverview }) {
     <>
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <StatCard label={p.statAvailable} value={formatPrice(totals.available, "XAF", locale)} icon={Banknote} accent="teal" />
-        <StatCard label={p.statPending} value={formatPrice(totals.pending, "XAF", locale)} icon={Banknote} accent="indigo" />
+        <StatCard label={p.statPendingAccumulating} value={formatPrice(totals.pending, "XAF", locale)} icon={Banknote} accent="indigo" />
         <StatCard label={p.statRequested} value={formatPrice(totals.requested, "XAF", locale)} icon={Banknote} accent="slate" />
         <StatCard label={p.statPaid} value={formatPrice(totals.paid, "XAF", locale)} icon={Banknote} accent="teal" />
       </div>
 
       <div className="rounded-card border border-ringo-border/70 bg-ringo-surface p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col gap-3">
-        <p className="text-xs text-ringo-muted">{p.minPayoutNote(formatPrice(overview.settings.minPayoutXaf, "XAF", locale))}</p>
+        <p className="text-xs text-ringo-muted">{p.tuesdayExplainer}</p>
+        <p className="text-xs font-medium text-ringo-text" suppressHydrationWarning>{p.nextRelease(formatReleaseDate(overview.nextReleaseAt, locale))}</p>
+        <p className="text-xs text-ringo-muted">{p.minPayoutNoteTuesday(formatPrice(overview.settings.minPayoutXaf, "XAF", locale))}</p>
+        {totals.accumulating > 0 && <p className="text-xs text-ringo-muted">{p.accumulatingNote(formatPrice(overview.settings.minPayoutXaf, "XAF", locale))}</p>}
 
         {message && <p className={`text-xs ${message.type === "success" ? "text-ringo-teal" : "text-red-500"}`}>{message.text}</p>}
 

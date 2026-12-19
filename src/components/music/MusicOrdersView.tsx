@@ -83,13 +83,15 @@ export default function MusicOrdersView({
   };
 
   const cancelOrder = async (order: any) => {
+    if (!canCancel(order)) return;
     if (!window.confirm(t.restaurant.cancelOrder + "?")) return;
     setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, status: "cancelled" } : o)));
     await supabase.from("music_orders").update({ status: "cancelled" }).eq("id", order.id);
   };
 
   const filtered = filter === "all" ? orders : orders.filter((o) => o.status === filter);
-  const canCancel = (status: string) => !["completed", "cancelled", "refunded"].includes(status);
+  // A paid order is never cancelled here (no refund would be issued); only unpaid orders can be.
+  const canCancel = (order: any) => order.payment_status !== "paid" && !["completed", "cancelled", "refunded"].includes(order.status);
 
   return (
     <div className="flex flex-col gap-4">
@@ -176,7 +178,7 @@ export default function MusicOrdersView({
                         {t.restaurant.markCompleted}
                       </button>
                     )}
-                    {canCancel(order.status) && (
+                    {canCancel(order) && (
                       <button
                         onClick={() => cancelOrder(order)}
                         className="text-xs font-medium px-3.5 py-2 rounded-card border border-ringo-border text-ringo-muted hover:text-red-500"

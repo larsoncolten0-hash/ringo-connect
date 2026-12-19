@@ -578,6 +578,10 @@ export const churchExpansionFr: ChurchExpansionText = {
       ownerOnly: "Seul le propriétaire de l'église voit le solde.",
       available: "Disponible au retrait",
       held: "Retenu quelques jours",
+      pending: "En attente / Cumul",
+      explainer: "Les revenus éligibles sont transférés vers votre solde disponible chaque mardi. Une fois disponibles, vous pouvez demander un retrait.",
+      nextRelease: (date: string) => `Prochain transfert : ${date}`,
+      accumulatingNote: (min: string) => `Les revenus inférieurs au versement minimum de ${min} continuent de s'accumuler et sont reportés au mardi suivant jusqu'à ce que le total l'atteigne.`,
       requested: "Versement demandé",
       paid: "Déjà versé",
       request: "Demander un versement",
@@ -587,6 +591,7 @@ export const churchExpansionFr: ChurchExpansionText = {
       none: "Aucune demande de versement pour le moment.",
       statuses: { requested: "Demandé", processing: "En cours", paid: "Versé", rejected: "Refusé" } as Record<string, string>,
       note: "Les versements vont sur le moyen de versement de votre compte Ringo. Un nouveau don est retenu quelques jours avant de pouvoir être versé.",
+      noteTuesday: "Les versements vont sur le moyen de versement de votre compte Ringo.",
     },
     errors: {
       invalid_range: "Choisissez une période valide : la date de début ne peut pas être après la date de fin.",

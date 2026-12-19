@@ -581,6 +581,10 @@ export const churchExpansionEn = {
       ownerOnly: "Only the church owner sees the balance.",
       available: "Available to withdraw",
       held: "Held for a few days",
+      pending: "Pending / Accumulating",
+      explainer: "Eligible earnings are released to your Available Balance every Tuesday. Once released, you can request a withdrawal.",
+      nextRelease: (date: string) => `Next release: ${date}`,
+      accumulatingNote: (min: string) => `Earnings below the minimum payout of ${min} keep accumulating and carry forward to the next Tuesday until the total reaches it.`,
       requested: "Payout requested",
       paid: "Paid out",
       request: "Request a payout",
@@ -590,6 +594,7 @@ export const churchExpansionEn = {
       none: "No payout requests yet.",
       statuses: { requested: "Requested", processing: "In progress", paid: "Paid", rejected: "Declined" } as Record<string, string>,
       note: "Payouts go to the payout method on your Ringo account. A new gift is held for a few days before it can be paid out.",
+      noteTuesday: "Payouts go to the payout method on your Ringo account.",
     },
     errors: {
       invalid_range: "Choose a valid period: the start date cannot be after the end date.",

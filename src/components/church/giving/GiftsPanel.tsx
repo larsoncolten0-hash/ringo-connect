@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { HandCoins, Loader2, RefreshCw } from "lucide-react";
 import { useLanguage } from "@/components/LanguageProvider";
 import { churchErrorText } from "../lifecycle/errorText";
+import { formatReleaseDate } from "@/lib/payouts/tuesday";
 import { Badge, BTN_PRIMARY, BTN_SECONDARY, EmptyState, ErrorLine, Field, INPUT, ListSkeleton, NoticeBar, churchApi, useNotice } from "../people/shared";
 
 interface GiftRow {
@@ -33,6 +34,8 @@ interface Balance {
   held: number;
   requested: number;
   paid: number;
+  accumulating?: number;
+  minimum?: number | null;
 }
 interface PayoutRow {
   id: string;
@@ -59,6 +62,7 @@ export default function GiftsPanel() {
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
   const [balance, setBalance] = useState<Balance | null>(null);
+  const [nextRelease, setNextRelease] = useState<string | null>(null);
   const [payouts, setPayouts] = useState<PayoutRow[]>([]);
   const [ownerOnly, setOwnerOnly] = useState(false);
   const [requesting, setRequesting] = useState(false);
@@ -81,9 +85,10 @@ export default function GiftsPanel() {
     setItems(r.body.items);
     setReport(r.body.report);
     setTruncated(r.body.truncated === true);
-    const b = await churchApi<{ balance: Balance; payouts: PayoutRow[] }>("/api/church/giving-payouts");
+    const b = await churchApi<{ balance: Balance; payouts: PayoutRow[]; next_release_at?: string }>("/api/church/giving-payouts");
     if (b.ok) {
       setBalance(b.body.balance);
+      setNextRelease(b.body.next_release_at ?? null);
       setPayouts(b.body.payouts);
       setOwnerOnly(false);
     } else if (b.status === 403) setOwnerOnly(true);
@@ -264,7 +269,7 @@ export default function GiftsPanel() {
                 <dd className="font-semibold text-ringo-text">{money(balance.available)}</dd>
               </div>
               <div>
-                <dt className="text-xs text-ringo-muted">{p.held}</dt>
+                <dt className="text-xs text-ringo-muted">{p.pending}</dt>
                 <dd className="font-semibold text-ringo-text">{money(balance.held)}</dd>
               </div>
               <div>
@@ -276,7 +281,14 @@ export default function GiftsPanel() {
                 <dd className="font-semibold text-ringo-text">{money(balance.paid)}</dd>
               </div>
             </dl>
-            <p className="mt-3 text-xs leading-relaxed text-ringo-muted">{p.note}</p>
+            <p className="mt-3 text-xs leading-relaxed text-ringo-muted">{p.explainer}</p>
+            {nextRelease && (
+              <p className="mt-1 text-xs font-medium text-ringo-text" suppressHydrationWarning>
+                {p.nextRelease(formatReleaseDate(nextRelease, locale))}
+              </p>
+            )}
+            {(balance.accumulating ?? 0) > 0 && balance.minimum != null && <p className="mt-1 text-xs leading-relaxed text-ringo-muted">{p.accumulatingNote(money(balance.minimum))}</p>}
+            <p className="mt-1 text-xs leading-relaxed text-ringo-muted">{p.noteTuesday}</p>
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <button type="button" onClick={requestPayout} disabled={requesting || balance.available <= 0} className={BTN_PRIMARY}>
                 {requesting && <Loader2 size={15} className="animate-spin" aria-hidden="true" />}
